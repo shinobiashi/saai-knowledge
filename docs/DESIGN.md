@@ -163,7 +163,9 @@ CPT 登録変更時のみ `flush_rewrite_rules()`（有効化時 + スラッグ�
 
 ## 5. 管理画面設計（無料版）
 
-- **設定ページ**: 「設定 > SAAI Knowledge」ではなくトップレベルメニュー「SAAI Knowledge」配下に3CPT + 設定を集約。設定画面は Settings API（`register_setting` + sanitize_callback）。capability: `manage_options`。
+- **管理メニュー**: 「設定 > SAAI Knowledge」ではなく、トップレベルメニュー「SAAI Knowledge」の下に、設定・3CPT・カテゴリー・タグ・RAG エクスポートを集約する。並びは 設定 → FAQ → KB → 用語集 → カテゴリー → タグ → RAG エクスポート。設定画面は Settings API（`register_setting` + sanitize_callback）。設定と RAG エクスポートの capability は `manage_options`。
+  - トップレベルの項目自体の capability は `edit_posts`。WordPress 本体は、入れ子にした CPT の一覧（`edit.php?post_type=…`）へのアクセスを、トップレベルの項目の capability で判定する（`user_can_access_admin_page()` に `edit.php` と一致するサブメニューが無いため）。1.0.3 までは `manage_options` だったので、編集者・投稿者は一覧を開けなかった（#103）。設定画面は、サブメニューの `manage_options` で本体が拒否し、`render_page()` でも確かめる。
+  - カテゴリー・タグは `Taxonomies` が `add_submenu_page()` で足す。本体は `show_in_menu` に親メニューのスラッグを渡した CPT にはタクソノミーのサブメニューを作らないため、1.0.3 まではメニューに出ていなかった（#103）。URL は `edit-tags.php?taxonomy=<tax>&post_type=saai_kb`（`post_type` は一覧の「件数」列のリンク先になる）。capability はタクソノミーの `manage_terms`（既定 `manage_categories`。管理者・編集者）。一覧・編集画面では `parent_file` / `submenu_file` フィルターでメニューの選択状態を合わせる。
 - **記事の並び替え**: v1 は `page-attributes`（order 属性）+ 管理一覧の order カラム。v1.x でカテゴリー内ドラッグ&ドロップUIを検討。
 - **エディター拡張**: 用語CPTに「読みがな」「別表記」パネル（`PluginDocumentSettingPanel` + `register_post_meta`）。
 - capability は標準 `post` 相当をマッピング（`capability_type: post`）。カスタム capability は v1 では導入しない。
