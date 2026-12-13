@@ -46,6 +46,16 @@ final class Settings {
 	public const PAGE_SLUG = 'saai-knowledge-settings';
 
 	/**
+	 * Capability gating the top-level "SAAI Knowledge" menu entry: the one
+	 * the nested post type lists need (Post_Types registers them with
+	 * `capability_type` post). See register_menu() for why it isn't
+	 * `manage_options`.
+	 *
+	 * @var string
+	 */
+	private const MENU_CAPABILITY = 'edit_posts';
+
+	/**
 	 * Option flagging that a slug changed and rewrite rules need a flush on
 	 * the next request. See maybe_flush_rewrite_rules() for why this can't
 	 * just happen synchronously in sanitize().
@@ -99,12 +109,22 @@ final class Settings {
 	 * instance). The only way to win is to add it, then move it to index 0
 	 * in the global $submenu array directly — there's no earlier hook to
 	 * register it into that position through the normal API.
+	 *
+	 * The top-level entry itself is gated on MENU_CAPABILITY, not
+	 * `manage_options`: core's user_can_access_admin_page() finds no submenu
+	 * slug equal to plain `edit.php` for the nested post type lists, so it
+	 * falls back to the top-level entry's capability — with
+	 * `manage_options` there, editors and authors were refused every
+	 * FAQ / KB / Glossary list (1.0.0–1.0.3). The settings page stays
+	 * `manage_options`-only: its own submenu entry below records it as
+	 * inaccessible to everyone else (core then refuses
+	 * admin.php?page=<this slug>), and render_page() checks again.
 	 */
 	public function register_menu(): void {
 		add_menu_page(
 			__( 'SAAI Knowledge Settings', 'saai-knowledge' ),
 			__( 'SAAI Knowledge', 'saai-knowledge' ),
-			'manage_options',
+			self::MENU_CAPABILITY,
 			self::PAGE_SLUG,
 			array( $this, 'render_page' ),
 			'dashicons-database',

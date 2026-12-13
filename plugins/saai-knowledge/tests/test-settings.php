@@ -434,6 +434,63 @@ class Test_Settings extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Core checks access to the nested post type lists (`edit.php?post_type=…`)
+	 * against the top-level entry's capability, so that entry needs
+	 * `edit_posts`, or editors and authors are refused every list. The
+	 * settings page itself stays `manage_options`: an editor gets it recorded
+	 * as inaccessible, which makes core refuse admin.php?page=<slug>.
+	 */
+	public function test_register_menu_gates_only_the_settings_page_on_manage_options() {
+		global $menu, $submenu, $_wp_submenu_nopriv;
+
+		$slug           = \SAAI\Knowledge\Settings::PAGE_SLUG;
+		$previous_menu  = $menu;
+		$previous_sub   = $submenu;
+		$previous_priv  = $_wp_submenu_nopriv;
+		$previous_user  = get_current_user_id();
+		$top_level_caps = static function () use ( $slug ) {
+			$caps = array();
+
+			foreach ( (array) $GLOBALS['menu'] as $item ) {
+				if ( $slug === $item[2] ) {
+					$caps[] = $item[1];
+				}
+			}
+
+			return $caps;
+		};
+
+		try {
+			wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+			$menu    = array();
+			$submenu = array();
+
+			$this->settings->register_menu();
+
+			$this->assertSame( array( 'edit_posts' ), $top_level_caps() );
+			$this->assertSame( $slug, $submenu[ $slug ][0][2] );
+			$this->assertSame( 'manage_options', $submenu[ $slug ][0][1] );
+
+			wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+			$menu               = array();
+			$submenu            = array();
+			$_wp_submenu_nopriv = array();
+
+			$this->settings->register_menu();
+
+			$this->assertSame( array( 'edit_posts' ), $top_level_caps() );
+			$this->assertArrayNotHasKey( $slug, $submenu );
+			$this->assertTrue( $_wp_submenu_nopriv[ $slug ][ $slug ] );
+		} finally {
+			$menu               = $previous_menu;
+			$submenu            = $previous_sub;
+			$_wp_submenu_nopriv = $previous_priv;
+
+			wp_set_current_user( $previous_user );
+		}
+	}
+
+	/**
 	 * The uninstall script must leave all data in place when the setting is off.
 	 */
 	public function test_uninstall_leaves_data_when_disabled() {
