@@ -434,6 +434,80 @@ class Test_Settings extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Core checks access to the nested post type lists (`edit.php?post_type=…`)
+	 * against the top-level entry's capability, so that entry needs
+	 * `edit_posts`, or editors and authors are refused every list. The
+	 * settings page itself stays `manage_options`: an editor gets it recorded
+	 * as inaccessible, which makes core refuse admin.php?page=<slug>, and
+	 * render_page() is hooked only for administrators — a callback on the
+	 * top-level entry would hook it for editors too, and core would then
+	 * load it for them through edit.php?page=<slug>.
+	 */
+	public function test_register_menu_gates_only_the_settings_page_on_manage_options() {
+		global $menu, $submenu, $_wp_submenu_nopriv;
+
+		$slug          = \SAAI\Knowledge\Settings::PAGE_SLUG;
+		$previous_menu = $menu;
+		$previous_sub  = $submenu;
+		$previous_priv = $_wp_submenu_nopriv;
+		$previous_user = get_current_user_id();
+		$page_hook     = 'toplevel_page_' . $slug;
+		// A clone: remove_all_actions() empties the WP_Hook object in place.
+		$previous_hook  = isset( $GLOBALS['wp_filter'][ $page_hook ] ) ? clone $GLOBALS['wp_filter'][ $page_hook ] : null;
+		$render_page    = array( $this->settings, 'render_page' );
+		$top_level_caps = static function () use ( $slug ) {
+			$caps = array();
+
+			foreach ( (array) $GLOBALS['menu'] as $item ) {
+				if ( $slug === $item[2] ) {
+					$caps[] = $item[1];
+				}
+			}
+
+			return $caps;
+		};
+
+		try {
+			wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+			$menu    = array();
+			$submenu = array();
+			remove_all_actions( $page_hook );
+
+			$this->settings->register_menu();
+
+			$this->assertSame( array( 'edit_posts' ), $top_level_caps() );
+			$this->assertSame( $slug, $submenu[ $slug ][0][2] );
+			$this->assertSame( 'manage_options', $submenu[ $slug ][0][1] );
+			$this->assertSame( 10, has_action( $page_hook, $render_page ) );
+
+			wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+			$menu               = array();
+			$submenu            = array();
+			$_wp_submenu_nopriv = array();
+			remove_all_actions( $page_hook );
+
+			$this->settings->register_menu();
+
+			$this->assertSame( array( 'edit_posts' ), $top_level_caps() );
+			$this->assertArrayNotHasKey( $slug, $submenu );
+			$this->assertTrue( $_wp_submenu_nopriv[ $slug ][ $slug ] );
+			$this->assertFalse( has_action( $page_hook ) );
+		} finally {
+			$menu               = $previous_menu;
+			$submenu            = $previous_sub;
+			$_wp_submenu_nopriv = $previous_priv;
+
+			if ( null === $previous_hook ) {
+				unset( $GLOBALS['wp_filter'][ $page_hook ] );
+			} else {
+				$GLOBALS['wp_filter'][ $page_hook ] = $previous_hook;
+			}
+
+			wp_set_current_user( $previous_user );
+		}
+	}
+
+	/**
 	 * The uninstall script must leave all data in place when the setting is off.
 	 */
 	public function test_uninstall_leaves_data_when_disabled() {
