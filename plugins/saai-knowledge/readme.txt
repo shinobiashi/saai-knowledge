@@ -2,7 +2,7 @@
 Contributors:      shinobiashi
 Tags:               faq, knowledge-base, glossary, search, structured-data
 Requires at least:  6.9
-Tested up to:       7.1
+Tested up to:       7.2
 Stable tag:         1.0.4
 Requires PHP:       8.2
 License:            GPLv2 or later
@@ -141,6 +141,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.4 =
+Editors, Authors, and Contributors can now open the FAQ, Knowledge Base, and Glossary lists, and Categories and Tags are now in the SAAI Knowledge menu. Code blocks in quotes, links, or headings no longer render as HTML in the Markdown and RAG export. If you use the RAG export, run one full export.
 
 = 1.0.3 =
 Security and reliability fixes: tooltips no longer reveal password-protected glossary terms, a glossary definition can no longer blank the page, and the Markdown and RAG export output no longer renders post text as HTML. Recommended for all sites. If you use the RAG export, run one full export.
