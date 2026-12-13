@@ -253,20 +253,23 @@ test.describe( 'SAAI Knowledge admin menu', () => {
 		} );
 	} );
 
-	test( 'author opens the lists, but neither Categories and Tags nor the settings', async ( {
-		browser,
-		requestUtils,
-	} ) => {
-		test.setTimeout( 120000 );
+	// Both have edit_posts but not manage_categories (nor manage_options).
+	for ( const role of [ 'author', 'contributor' ] ) {
+		test( `${ role } opens the lists, but neither Categories and Tags nor the settings`, async ( {
+			browser,
+			requestUtils,
+		} ) => {
+			test.setTimeout( 120000 );
 
-		await asRole( { browser, requestUtils }, 'author', async ( page ) => {
-			await expectPostTypeListsOpen( page );
+			await asRole( { browser, requestUtils }, role, async ( page ) => {
+				await expectPostTypeListsOpen( page );
 
-			await expect(
-				page.locator( `${ MENU } a[href^="edit-tags.php"]` )
-			).toHaveCount( 0 );
+				await expect(
+					page.locator( `${ MENU } a[href^="edit-tags.php"]` )
+				).toHaveCount( 0 );
 
-			await expectAdminOnlyPagesRefused( page );
+				await expectAdminOnlyPagesRefused( page );
+			} );
 		} );
-	} );
+	}
 } );
