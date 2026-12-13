@@ -72,7 +72,10 @@
 - **CI（72c96ec）**:
   - PHP Quality は green（PHPCS・PHPStan・PHPUnit 6 マトリクス）: https://github.com/shinobiashi/saai-knowledge/actions/runs/49080046852
   - JS Quality は Lint JS・Lint CSS・Build が green。E2E だけが red: https://github.com/shinobiashi/saai-knowledge/actions/runs/49080046875
-  - E2E は wp-env の起動（`wp rewrite structure --hard` が PHP のメモリ不足）で落ち、テストは走っていない。再実行でも同じで、PR のコードとは無関係。#105 で直す（ユーザー判断）。
+  - E2E は wp-env の起動（`wp rewrite structure --hard` が PHP のメモリ不足）で落ち、テストは走っていない。再実行でも同じ。#105 で直す（ユーザー判断）。
+  - **この PR の E2E（`admin-menu.spec.js` を含む）は、CI で一度も走っていない**。Copilot の最後の判定（G3）が「Needs a closer look」なのもこのため。
+  - 「PR のコードとは無関係」の根拠: 失敗は WP-CLI の `wp rewrite structure --hard` で起きる。この PR のプラグインの変更は `admin_menu` のコールバック（`class-settings.php`）と `is_admin()` の下のフック（`class-taxonomies.php`）だけで、WP-CLI では登録されない。
+  - ただし、この段に届くようになったのは、この PR のテーマの修正（a3baa96）で有効なテーマが `ipsum` から Twenty Twenty-Five に変わってから。テーマの切り替えが関係するかは未確認（#105 の「調べること」に追加した）。
 - **手元の品質チェック**:
   - PHPCS（`--no-cache`）・PHPStan・PHPUnit 666 件・`npm run build`・`lint:js` が green（R2 の修正後。以降 PHP の変更なし）。
   - spec は `lint-js` で確認した。
@@ -85,7 +88,10 @@
 
 ## 次にできること（人間の判断）
 
-- **#105**（CI の E2E が wp-env の起動で落ちる）: main でも同じく落ちるはず。この PR を E2E が red のままマージするか、#105 を先に直すかを決める。
+- **#105**（CI の E2E が wp-env の起動で落ちる）の進め方を決める。テーマの修正（a3baa96）はこのブランチにしか無いので、main から切った #105 のブランチは、テーマの段で落ちてパーマリンク設定の段まで届かない。選択肢は次の 3 つ。
+  1. E2E が red のまま #104 をマージし、main から #105 を直す。main にブランチ保護は無く、PR は `UNSTABLE`（マージできる）。マージ後は、main への push の CI もパーマリンク設定の段で red になる。
+  2. #105 のブランチをこのブランチの上に切る（または a3baa96 を cherry-pick する）。
+  3. #105 をこの PR の中で直す。
 - 保留した G2-1 を直すなら `/dev-cycle fix G2-1`。ただし本体と同じ挙動なので、直さないことを推奨。
 - backlog: R1-X1・R1-L1〜L4（issue-103、すべて Low）。
 - マージ（GitHub 上で人間が行う）→ マージ後は `/post-merge`。
