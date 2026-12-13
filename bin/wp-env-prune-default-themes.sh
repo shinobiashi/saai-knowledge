@@ -10,6 +10,11 @@
 # run) activates it. `wp theme delete` refuses the active theme, which failed
 # the whole script, so a site whose active theme isn't kept is switched to
 # Twenty Twenty-Five first — the theme the E2E specs ran on before 7.2.
+#
+# Every `wp` call runs with `--context=cli`: WP-CLI 3 otherwise runs `theme`
+# commands in an admin context, where a pending WooCommerce setup-wizard
+# redirect makes them exit 0 without doing anything (see
+# bin/wp-env-configure-permalinks.sh).
 set -euo pipefail
 
 KEEP_THEMES='twentytwentyfive|twentytwentyfour|twentytwentyone|storefront'
@@ -21,10 +26,10 @@ for container in cli tests-cli; do
 	# re-downloads and reinstalls on every wp-env start otherwise.
 	for theme in twentytwentyone storefront; do
 		npx wp-env run "$container" bash -c \
-			"wp theme is-installed $theme || wp theme install $theme"
+			"wp --context=cli theme is-installed $theme || wp --context=cli theme install $theme"
 	done
 	npx wp-env run "$container" bash -c \
-		"wp theme list --status=active --field=name | grep -qE '^(${KEEP_THEMES})\$' || wp theme activate twentytwentyfive"
+		"wp --context=cli theme list --status=active --field=name | grep -qE '^(${KEEP_THEMES})\$' || wp --context=cli theme activate twentytwentyfive"
 	npx wp-env run "$container" bash -c \
-		"wp theme list --field=name | grep -vE '^(${KEEP_THEMES})\$' | xargs -r wp theme delete"
+		"wp --context=cli theme list --field=name | grep -vE '^(${KEEP_THEMES})\$' | xargs -r wp --context=cli theme delete"
 done
