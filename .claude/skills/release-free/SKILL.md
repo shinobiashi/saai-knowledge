@@ -89,8 +89,8 @@ main が最後のタグより先に進んでいれば `prep`）。
    E2E の前に有効化・テーマ・パーマリンクを戻す（`.claude/rules/testing.md`）:
 
    ```sh
-   npx wp-env run tests-cli wp plugin activate woocommerce saai-knowledge saai-knowledge-for-woocommerce
-   npx wp-env run tests-cli wp theme activate twentytwentyfive
+   npx wp-env run tests-cli wp --context=cli plugin activate woocommerce saai-knowledge saai-knowledge-for-woocommerce
+   npx wp-env run tests-cli wp --context=cli theme activate twentytwentyfive
    bash bin/wp-env-configure-permalinks.sh
    npm run test:e2e
    ```
