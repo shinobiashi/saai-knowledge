@@ -5,10 +5,10 @@
 - タスク: Issue #103（無料版）— 管理画面のメニューにカテゴリー（`saai_category`）・タグ（`saai_tag`）の管理画面が出ない不具合を直す。「SAAI Knowledge」の下に「カテゴリー」「タグ」を足し、一覧・編集画面での選択状態を合わせる
 - 開始: 2026-12-04
 - PR: #104 https://github.com/shinobiashi/saai-knowledge/pull/104
-- 現在のステップ: 6（G2 依頼・CI 待ち）
+- 現在のステップ: 6（G3 Copilot の応答待ち。CI の E2E は #105 で red のまま）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 1 回（G1 は PR 作成時の自動レビュー） / 未収束
-- Codex: 依頼 0 回
+- Copilot: 依頼 2 回（G1 は PR 作成時の自動レビュー） / 未収束
+- Codex: 依頼 1 回 / 収束（G2 で新規指摘なし）
 
 ## ログ
 
@@ -22,3 +22,5 @@
 | 2026-12-13 15:30 | 4 | 初回 push（HEAD 2966959、T=2026-12-13T06:29:25Z）、PR #104 作成 |
 | 2026-12-13 15:55 | 5 | CI の E2E が wp-env の起動（afterStart）で失敗。WordPress 7.2 で既定のテーマが `ipsum` になり、`bin/wp-env-prune-default-themes.sh` が有効なテーマを削除しようとして止まった（PR のコードとは無関係。何も依頼していない）。ユーザー判断でこの PR に別コミットで修正（残す対象に無いテーマが有効なら先に twentytwentyfive を有効にする）。手元で `probe-ipsum` を有効にして確認 |
 | 2026-12-13 16:05 | 7 | G1: Copilot の自動レビュー（2966959）で新規 1 件（G1-1 寄稿者の E2E）→ 修正（cee3439、R1-L5 も解消）。Codex は CI が red で未依頼。auto-commit で push |
+| 2026-12-13 16:35 | 5 | G2 の CI（76311b7）も E2E が wp-env の起動で失敗。テーマの段は通り、次の `wp rewrite structure --hard`（dev 側）が PHP のメモリ不足（128MB、`class-wp-rest-server.php:1871`）。再実行（attempt 2）でも同じ。手元では成功。ユーザー判断で別 Issue（#105）にし、CI が red のまま G2 を依頼（`--wait-ci` なし、T=2026-12-13T06:47:38Z） |
+| 2026-12-13 17:05 | 7 | G2: Codex は指摘なし（収束）。Copilot は本文のみで 1 件（G2-1、メニューに出さないタクソノミーの画面の選択状態）→ 本体の `edit-tags.php` / `term.php` と同じ挙動なので保留・backlog。修正なし。Copilot は未収束なので記録用コミットの push 後に 3 回目を依頼 |
