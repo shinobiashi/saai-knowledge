@@ -70,7 +70,10 @@ final class Taxonomies {
 		foreach ( self::MENU_TAXONOMIES as $name ) {
 			$taxonomy = get_taxonomy( $name );
 
-			if ( ! $taxonomy instanceof \WP_Taxonomy ) {
+			// Same check as core's own taxonomy submenus (wp-admin/menu.php):
+			// a site hiding the screen through `register_taxonomy_args` gets
+			// no entry rather than one that leads to a refusal.
+			if ( ! $taxonomy instanceof \WP_Taxonomy || ! $taxonomy->show_ui || ! $taxonomy->show_in_menu ) {
 				continue;
 			}
 

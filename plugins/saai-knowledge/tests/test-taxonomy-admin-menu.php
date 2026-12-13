@@ -226,6 +226,37 @@ class Test_Taxonomy_Admin_Menu extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A taxonomy whose screen the site hid (`show_ui` or `show_in_menu`
+	 * false, e.g. through `register_taxonomy_args`) gets no entry, as core
+	 * does for its own taxonomy submenus — rather than one that leads to
+	 * "Sorry, you are not allowed to edit terms in this taxonomy."
+	 */
+	public function test_register_menu_skips_a_taxonomy_hidden_from_the_menu() {
+		$this->log_in_as( 'administrator' );
+		$this->seed_post_type_entries();
+
+		$tag      = get_taxonomy( 'saai_tag' );
+		$category = get_taxonomy( 'saai_category' );
+		$show_ui  = $tag->show_ui;
+		$in_menu  = $category->show_in_menu;
+
+		try {
+			$tag->show_ui           = false;
+			$category->show_in_menu = false;
+
+			$this->taxonomies->register_menu();
+
+			$slugs = $this->submenu_slugs();
+
+			$this->assertNotContains( self::expected_slug( 'saai_tag' ), $slugs );
+			$this->assertNotContains( self::expected_slug( 'saai_category' ), $slugs );
+		} finally {
+			$tag->show_ui           = $show_ui;
+			$category->show_in_menu = $in_menu;
+		}
+	}
+
+	/**
 	 * On the term list and the term edit screen of either taxonomy, the
 	 * "SAAI Knowledge" menu is the parent — not core's
 	 * `edit.php?post_type=…`, which isn't a top-level menu here.
