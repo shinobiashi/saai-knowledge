@@ -446,13 +446,14 @@ class Test_Settings extends WP_UnitTestCase {
 	public function test_register_menu_gates_only_the_settings_page_on_manage_options() {
 		global $menu, $submenu, $_wp_submenu_nopriv;
 
-		$slug           = \SAAI\Knowledge\Settings::PAGE_SLUG;
-		$previous_menu  = $menu;
-		$previous_sub   = $submenu;
-		$previous_priv  = $_wp_submenu_nopriv;
-		$previous_user  = get_current_user_id();
-		$page_hook      = 'toplevel_page_' . $slug;
-		$previous_hook  = $GLOBALS['wp_filter'][ $page_hook ] ?? null;
+		$slug          = \SAAI\Knowledge\Settings::PAGE_SLUG;
+		$previous_menu = $menu;
+		$previous_sub  = $submenu;
+		$previous_priv = $_wp_submenu_nopriv;
+		$previous_user = get_current_user_id();
+		$page_hook     = 'toplevel_page_' . $slug;
+		// A clone: remove_all_actions() empties the WP_Hook object in place.
+		$previous_hook  = isset( $GLOBALS['wp_filter'][ $page_hook ] ) ? clone $GLOBALS['wp_filter'][ $page_hook ] : null;
 		$render_page    = array( $this->settings, 'render_page' );
 		$top_level_caps = static function () use ( $slug ) {
 			$caps = array();
