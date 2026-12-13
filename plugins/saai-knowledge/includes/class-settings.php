@@ -114,11 +114,17 @@ final class Settings {
 	 * `manage_options`: core's user_can_access_admin_page() finds no submenu
 	 * slug equal to plain `edit.php` for the nested post type lists, so it
 	 * falls back to the top-level entry's capability — with
-	 * `manage_options` there, editors and authors were refused every
-	 * FAQ / KB / Glossary list (1.0.0–1.0.3). The settings page stays
-	 * `manage_options`-only: its own submenu entry below records it as
-	 * inaccessible to everyone else (core then refuses
-	 * admin.php?page=<this slug>), and render_page() checks again.
+	 * `manage_options` there, editors, authors and contributors were refused
+	 * every FAQ / KB / Glossary list (1.0.0–1.0.3).
+	 *
+	 * The settings page stays `manage_options`-only, which is why the
+	 * top-level entry gets no callback: add_menu_page() would hook
+	 * render_page() for everyone with MENU_CAPABILITY, and
+	 * `edit.php?page=<this slug>` (whose parent resolves to `edit.php`, not
+	 * this menu) would then load the page for them. The submenu entry below
+	 * hooks the same `toplevel_page_` hook only for users with
+	 * `manage_options`, so core refuses every other user on any route, and
+	 * render_page() checks again.
 	 */
 	public function register_menu(): void {
 		add_menu_page(
@@ -126,7 +132,7 @@ final class Settings {
 			__( 'SAAI Knowledge', 'saai-knowledge' ),
 			self::MENU_CAPABILITY,
 			self::PAGE_SLUG,
-			array( $this, 'render_page' ),
+			'',
 			'dashicons-database',
 			26
 		);
