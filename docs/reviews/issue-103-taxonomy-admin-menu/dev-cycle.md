@@ -5,7 +5,7 @@
 - タスク: Issue #103（無料版）— 管理画面のメニューにカテゴリー（`saai_category`）・タグ（`saai_tag`）の管理画面が出ない不具合を直す。「SAAI Knowledge」の下に「カテゴリー」「タグ」を足し、一覧・編集画面での選択状態を合わせる
 - 開始: 2026-12-04
 - PR: 未作成
-- 現在のステップ: 3（review-loop）
+- 現在のステップ: 4（push・PR 作成）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
@@ -18,3 +18,4 @@
 | 2026-12-04 18:50 | 1 | 計画承認。URL の `post_type` は `saai_kb`、位置は用語集の後・RAG Export の前、権限はタクソノミーの `manage_terms`、実装は `Taxonomies`。PHPUnit（新規 `test-taxonomy-admin-menu.php`）と E2E（新規 `taxonomy-admin-menu.spec.js`。管理者・編集者・投稿者）、DESIGN §5、readme 1.0.4 の Changelog |
 | 2026-12-13 16:20 | 2 | `resume`（別セッションの実装が未コミットで残っていた。wp-env 再起動、dev の DB を 7.2 に update-db）。計画外の追加を確認: トップレベルメニューの capability を `manage_options` → `edit_posts`（`Settings::MENU_CAPABILITY`）。dev で編集者として確認し、`manage_options` では FAQ / KB / 用語集の一覧がすべて拒否され、変更後は 200・設定は 403。ユーザー判断で**この PR に含める**（DESIGN §5・readme 1.0.4 の記述も含む）。E2E は計画の `taxonomy-admin-menu.spec.js` ではなく `admin-menu.spec.js`（一覧の確認を含むため） |
 | 2026-12-13 16:50 | 2 | 品質チェック green: PHPCS（`--no-cache` でも）、PHPStan、PHPUnit 665 件、`npm run build`、`lint:js`、spec の `lint-js`、E2E 31 件（`admin-menu.spec.js` 3 件を含む）。dev（ja）で管理者・編集者のメニューの並び・訳・選択状態（`edit-tags.php` / `term.php`、`post_type=saai_faq` でも）と、編集者の編集画面の「並び順」欄を確認。実装を 4 コミットに分けて commit |
+| 2026-12-13 18:10 | 3 | review-loop: R1 は Medium 2 件（R1-1: トップレベルのコールバックで編集者が `edit.php?page=` から設定画面を読み込めた、R1-2: `show_ui` / `show_in_menu` を見ていない）を修正。Low 5 件・対象外 1 件は backlog（R1-L5 の readme の記述は修正）。R2 で APPROVE（ミューテーション 3 件 CAUGHT、dev でも CAUGHT。R2-1 Low はテストの後片付けを `clone` に直した）。ユーザーが AskUserQuestion で commit・push・PR 作成を許可 |
