@@ -246,13 +246,40 @@ final class Markdown_Converter {
 			// heading (Codex review G2-1) — and the same text wrapped in a
 			// <span> after a block did too (G3-1).
 			if ( self::is_inline_content( $child ) && self::at_line_start( $node, $out ) ) {
-				$markdown = self::escape_line_start( ltrim( $markdown, ' ' ) );
+				$markdown = self::escape_code_span_line_start( self::escape_line_start( ltrim( $markdown, ' ' ) ) );
 			}
 
-			$out .= $markdown;
+			$out .= self::backtick_separator( $out, $markdown ) . $markdown;
 		}
 
 		return $out;
+	}
+
+	/**
+	 * The separator to put between two pieces of Markdown output: a space
+	 * when the first ends with a backtick and the second starts with one,
+	 * nothing otherwise.
+	 *
+	 * A code span's (or fence's) backticks that run straight into the next
+	 * one's make a single longer run, which closes neither: inline code
+	 * next to inline code (`<code>a</code><code>b``…</code>` became
+	 * "`a````b``…```"), or followed by a code block in a list item, whose
+	 * children end_block() doesn't separate ("`x```` a … ```"), left the
+	 * rest of that code, `<script>` included, to render as raw HTML (Issue
+	 * #107). A space keeps each run its own length.
+	 *
+	 * Judged from the output, so it also works through a <span> and across
+	 * a node that writes nothing. A literal backtick ("\`") followed by
+	 * inline code gets the space too, although it needs none: the output
+	 * can't tell it from code ending in a backslash ("`a\`"), whose closing
+	 * backtick does run into the next code span's.
+	 *
+	 * @param string $out      Output so far.
+	 * @param string $markdown Output about to be appended.
+	 * @return string
+	 */
+	private static function backtick_separator( string $out, string $markdown ): string {
+		return ( '`' === substr( $out, -1 ) && '`' === substr( $markdown, 0, 1 ) ) ? ' ' : '';
 	}
 
 	/**
@@ -733,7 +760,8 @@ final class Markdown_Converter {
 	 * that follows into it, and a `~~~` line in that code sample would
 	 * close it and put the rest of the sample — its `<script>` — outside
 	 * any fence (Codex review G3-2). Backtick fences need nothing here:
-	 * escape_text() already escapes every literal backtick.
+	 * escape_text() already escapes every literal backtick (a code span that
+	 * starts a line at column 0 is escape_code_span_line_start()'s job).
 	 *
 	 * An ordered-list marker gets its `.`/`)` escaped ("1\. "), not the
 	 * digits: a backslash only escapes punctuation, so "\1. " showed the
@@ -748,6 +776,43 @@ final class Markdown_Converter {
 		$line = (string) preg_replace( '/^~(?=~~)/', '&#126;', $line );
 
 		return (string) preg_replace( '/^(\d+)([.)])(?=\s|$)/', '$1\\\\$2', $line );
+	}
+
+	/**
+	 * Puts `&#32;` before a code span that starts a line at column 0 with a
+	 * delimiter of three or more backticks (inline code that itself holds
+	 * "``").
+	 *
+	 * Python-Markdown's fenced_code reads such a line as an opening fence
+	 * when it ends with `}` or `"` (```` ``` {attrs} ```` / ```` ``` hl_lines="…" ````),
+	 * since the code span's own closing backticks fit inside the attribute
+	 * list or the hl_lines value. The next real fence then closed it, and
+	 * the code block after that fence was parsed as Markdown, so a code
+	 * sample's `<script>` rendered as a raw element (Issue #107). CommonMark
+	 * isn't affected: a backtick fence's info string can't contain one.
+	 *
+	 * Only a code span is touched: in its line, the backticks are followed
+	 * by its code, while a fence from render_code_fence() ends its line
+	 * there. A literal backtick can't start the line either, as escape_text()
+	 * writes it as "\`". The delimiter can't become a character reference
+	 * itself (the span would no longer close), and a plain space at the
+	 * start would be trimmed away; `&#32;` renders as the space that HTML
+	 * doesn't display at the start of a paragraph or after a line break —
+	 * the same approach as escape_line_start()'s `&#126;~~`.
+	 *
+	 * Applied only to the inline content convert_children() places at the
+	 * start of a line, which includes a paragraph's first line (only inline
+	 * code writes a code span outside a list item, quote or one-line
+	 * construct), not on every line escape_line_start() handles: a list
+	 * item's or quote's line starts with its marker, and a code block there
+	 * becomes a code span starting with "```" (convert_list(), the `pre`
+	 * case) that needs no escaping.
+	 *
+	 * @param string $line One fully assembled line of output.
+	 * @return string
+	 */
+	private static function escape_code_span_line_start( string $line ): string {
+		return (string) preg_replace( '/^(?=`{3,}[^`\n])/', '&#32;', $line );
 	}
 
 	/**
@@ -880,7 +945,8 @@ final class Markdown_Converter {
 				if ( $li_child instanceof \DOMElement && in_array( strtolower( $li_child->tagName ), array( 'ul', 'ol' ), true ) ) {
 					$nested .= self::convert_list( $li_child, strtolower( $li_child->tagName ), $child_indent );
 				} else {
-					$text .= self::convert_node( $li_child, $child_indent );
+					$markdown = self::convert_node( $li_child, $child_indent );
+					$text    .= self::backtick_separator( $text, $markdown ) . $markdown;
 				}
 			}
 

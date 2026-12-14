@@ -385,6 +385,102 @@ class Test_Markdown_Converter extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A code span that starts a line at column 0 with three or more
+	 * backticks gets `&#32;` before it: Python-Markdown's fenced_code read
+	 * such a line ending in `}` or `"` as an opening fence with an attribute
+	 * list or hl_lines, closed it at the next real fence, and parsed the code
+	 * block after that as Markdown, so its `<script>` rendered as raw HTML
+	 * (Issue #107).
+	 */
+	public function test_code_span_starting_a_line_with_three_backticks_gets_a_leading_space_reference() {
+		$code = "<pre><code>a\n\n&lt;script&gt;y&lt;/script&gt;</code></pre>";
+
+		$this->assertSame(
+			"&#32;``` {`` ```\\}\n\n```\na\n\n<script>y</script>\n```\n",
+			Markdown_Converter::convert( '<p><code>{``</code>}</p>' . $code )
+		);
+		$this->assertSame(
+			"&#32;``` a hl_lines=\"`` ```\"\n",
+			Markdown_Converter::convert( '<p><code>a hl_lines="``</code>"</p>' )
+		);
+		$this->assertSame(
+			"&#32;``` a hl_lines='`` ```'\n",
+			Markdown_Converter::convert( "<p><code>a hl_lines='``</code>'</p>" )
+		);
+		$this->assertSame(
+			"![i](<i.png>)\n\n&#32;``` {`` ```\\}\n",
+			Markdown_Converter::convert( '<figure><img src="i.png" alt="i"><figcaption><code>{``</code>}</figcaption></figure>' )
+		);
+
+		// Inline content that convert_children() places at the start of a
+		// line: after a <br>, after a block, and through a wrapper.
+		$this->assertSame(
+			"x  \n&#32;``` {`` ```\\}\n",
+			Markdown_Converter::convert( '<div>x<br><code>{``</code>}</div>' )
+		);
+		$this->assertSame(
+			"x\n\n&#32;``` {`` ```\\}\n",
+			Markdown_Converter::convert( '<div><p>x</p><span><code>{``</code>}</span></div>' )
+		);
+		$this->assertSame(
+			"x  \n&#32;``` {`` ```\\}\n",
+			Markdown_Converter::convert( '<p>x<br><a name="n"><code>{``</code></a>}</p>' )
+		);
+	}
+
+	/**
+	 * Only a code span at column 0 with a delimiter of three or more
+	 * backticks is touched (Issue #107): not a shorter one, not one in the
+	 * middle of a line, not a fence (whose backticks end their line), and not
+	 * a code block that became a code span in a list item or a quote, whose
+	 * line starts with the item's or quote's marker.
+	 */
+	public function test_other_lines_starting_with_backticks_are_left_alone() {
+		$code = "<pre><code>a\n\n&lt;script&gt;y&lt;/script&gt;</code></pre>";
+
+		$this->assertSame( "`` {` ``\\}\n", Markdown_Converter::convert( '<p><code>{`</code>}</p>' ) );
+		$this->assertSame( "`{x`\\}\n", Markdown_Converter::convert( '<p><code>{x</code>}</p>' ) );
+		$this->assertSame( "x ``` {`` ```\\}\n", Markdown_Converter::convert( '<p>x <code>{``</code>}</p>' ) );
+		$this->assertSame(
+			"x\n\n```\na\n\n<script>y</script>\n```\n",
+			Markdown_Converter::convert( '<p>x<span>' . $code . '</span></p>' )
+		);
+		$this->assertSame( "- ``` a <script>y</script> ```\n", Markdown_Converter::convert( '<ul><li>' . $code . '</li></ul>' ) );
+		$this->assertSame( "> ```{``}```\n", Markdown_Converter::convert( '<blockquote><pre>{``}</pre></blockquote>' ) );
+	}
+
+	/**
+	 * A code span or fence whose backticks would run straight into the next
+	 * one's is separated from it by a space: joined, they made one longer
+	 * run that closed neither, and the rest of the code, `<script>`
+	 * included, rendered as raw HTML — inline code next to inline code
+	 * anywhere, and inline code followed by a code block in a list item,
+	 * whose children aren't separated into blocks (Issue #107).
+	 */
+	public function test_backticks_of_adjacent_code_are_separated() {
+		$code   = "<pre><code>a\n\n&lt;script&gt;y&lt;/script&gt;</code></pre>";
+		$inline = '<code>b`` &lt;script&gt;y&lt;/script&gt;</code>';
+
+		$this->assertSame( "`a` ```b`` <script>y</script>```\n", Markdown_Converter::convert( '<p><code>a</code>' . $inline . '</p>' ) );
+		$this->assertSame( "`a` ```b`` <script>y</script>```\n", Markdown_Converter::convert( '<p><span><code>a</code></span>' . $inline . '</p>' ) );
+		$this->assertSame( "`a` ```b`` <script>y</script>```\n", Markdown_Converter::convert( '<p><code>a</code><!-- c -->' . $inline . '</p>' ) );
+		$this->assertSame( "- `a` ```b`` <script>y</script>```\n", Markdown_Converter::convert( '<ul><li><code>a</code>' . $inline . '</li></ul>' ) );
+		$this->assertSame(
+			"| `a` ```b`` <script>y</script>``` |\n| --- |\n",
+			Markdown_Converter::convert( '<table><tr><td><code>a</code>' . $inline . '</td></tr></table>' )
+		);
+		$this->assertSame( "- `x` ``` a <script>y</script> ```\n", Markdown_Converter::convert( '<ul><li><code>x</code>' . $code . '</li></ul>' ) );
+		$this->assertSame( "- `x` ``` a <script>y</script> ```\n", Markdown_Converter::convert( '<ul><li><code>x</code><div>' . $code . '</div></li></ul>' ) );
+
+		// Code ending in a backslash: its closing backtick is still a
+		// delimiter (backslash escapes don't work in a code span).
+		$this->assertSame( "`a\\` ```b`` <script>y</script>```\n", Markdown_Converter::convert( '<p><code>a\\</code>' . $inline . '</p>' ) );
+
+		// Whitespace already between them isn't doubled.
+		$this->assertSame( "`a` `b`\n", Markdown_Converter::convert( '<p><code>a</code> <code>b</code></p>' ) );
+	}
+
+	/**
 	 * An <a> without an href writes no Markdown syntax, so it passes its
 	 * content through as a <span> does: a code block in it is a fence on
 	 * lines of its own. Joined into one line, its bare code span ran into
