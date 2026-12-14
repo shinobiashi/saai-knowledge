@@ -24,3 +24,4 @@
 | 2026-12-14 18:30 | 7 | G1 の記録（64e4ad4）を push、保留 G1-1 に返信（未解決のまま）、ラウンドのサマリをコメント |
 | 2026-12-14 18:43 | 6-7 | G2: CI green（64e4ad4）の後に Copilot へ依頼（Codex は収束済み）。新規スレッド 0、本文「Approval recommended」で収束。両 bot 収束 |
 | 2026-12-14 18:45 | 8 | 最終報告（final-report.md） |
+| 2026-12-14 18:55 | 8 | 最終報告のコミット 0141fd4 の CI green。G1-1 のスレッドは Copilot が G2 の再レビューで自分で Resolve していた（`resolvedBy: Copilot`、こちらは保留の返信のみ）ので、G2.md・final-report.md の記述を訂正 |

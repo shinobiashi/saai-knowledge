@@ -20,7 +20,8 @@
 | ff2b1a3 | docs: state exactly where the line-start code span escape applies |
 | cbe60c4 | docs: record review-loop R2 for #107 |
 | 64e4ad4 | docs: record dev-cycle gate round 1 |
-| （このコミット） | docs: record dev-cycle gate round 2 and final report |
+| 0141fd4 | docs: record dev-cycle gate round 2 and final report |
+| （このコミット） | docs: correct the G1-1 thread state in the dev-cycle records |
 
 ### 設計ドキュメントからの逸脱
 
@@ -48,15 +49,15 @@
 
 なし。
 
-### 修正しなかった指摘（PR 上で未解決のまま残してある）
+### 修正しなかった指摘
 
 | ID | bot | 重大度 | 理由 | スレッド |
 | --- | --- | --- | --- | --- |
-| G1-1 | Copilot | Low | テストの docblock の「no longer longer than」を重複語とする指摘。重複ではなく「もはや〜より長くない」の意味で、提案どおりにすると意味が逆になる（誤検知）。backlog に記録 | https://github.com/shinobiashi/saai-knowledge/pull/112#discussion_r4910591085 |
+| G1-1 | Copilot | Low | テストの docblock の「no longer longer than」を重複語とする指摘。重複ではなく「もはや〜より長くない」の意味で、提案どおりにすると意味が逆になる（誤検知）。backlog に記録。保留の返信の後、Copilot が G2 の再レビューで自分でスレッドを Resolve した（こちらは Resolve していない） | https://github.com/shinobiashi/saai-knowledge/pull/112#discussion_r4910591085 |
 
 ## 品質ゲート
 
-- CI: green（64e4ad4。PHP Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49254681967 、JS Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49254681964 ）
+- CI: green（G2 の対象 64e4ad4: PHP Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49254681967 、JS Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49254681964 。最終報告のコミット 0141fd4: PHP Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49257203444 、JS Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/49257203285 ）
 - 品質チェック: PHPCS / PHPStan green、PHPUnit 670 件 OK
 - ミューテーション: 実装時 5 件、R1 の修正 5 件、独立レビュー（R2）9 件、すべて CAUGHT
 - 描画: `bin/markdown-render-check.sh --from-html`（wp-env の実クラス）で 13 ケース。続くバッククォートの 7 件は 5 描画系すべて ok、行頭のコードスパンの 6 件は pymd 以外の 4 系 ok（拡張なしの pymd はトップレベルのフェンスを読まない既知の制約）。STX / ETX は手元の libxml2 2.15.4 で 5 ケース、4 系 ok
@@ -64,7 +65,7 @@
 
 ## 次にできること（人間の判断）
 
-- 保留分の修正: `/dev-cycle fix G1-1`（言い回しの変更のみ）または `/fix-copilot-review 112`
+- 保留分（G1-1、言い回しのみ）は backlog に残してあり、PR 上のスレッドは Copilot が Resolve 済み。直すなら、このテストを次に触るときに言い換える
 - backlog の Low（R2-X1 リンク先のバッククォート、R2-L1 `setAccessible()`）を Issue にするか
 - マージ（GitHub 上で人間が行う）→ マージ後は `/post-merge`
 - 1.0.5 のリリース前に: readme の Upgrade Notice（1.0.5）を `release-free prep` で書く（それまで `release-free.sh check` は FAIL する）。1.0.5 の残り（#108・#110）
