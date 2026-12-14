@@ -1,5 +1,13 @@
 name: Release
 
+# Builds the free plugin's (saai-knowledge) ZIP from a v<x.y.z> tag and
+# attaches it to a published GitHub Release. WordPress.org gets the version
+# only from deploy-wporg.yml, which is run by hand afterwards.
+#
+# The write token reaches only the release action, which takes it as its
+# token input (default github.token) and calls the GitHub API with it. The
+# checkout does not keep it in .git/config, so the steps that run
+# third-party code (npm ci's install scripts, the build) cannot read it.
 on:
   push:
     tags:
@@ -14,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
