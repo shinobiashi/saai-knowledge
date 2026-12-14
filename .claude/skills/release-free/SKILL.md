@@ -78,12 +78,16 @@ main が最後のタグより先に進んでいれば `prep`）。
    でこの版に入る変更を、`gh pr list --state open` でマージ待ちの修正 PR が無いかを見る
 2. **範囲の判断（停止）**: `docs/review-backlog.md` で解消していない Medium 以上の項目（起票待ち・判断待ち）と、
    open な bug の Issue を拾う。この版に入れるか次の版に回すかを AskUserQuestion で確認する。回すなら Issue を
-   起票し、backlog の状態欄に書く（1.0.3 は R2-X1・R2-X2 を #94 で 1.0.4 に回した）
-3. **最新版**: `npx wp-env start --update` で起動し直してから `"$R" latest --env`。`--update` を付けないと、
-   前に取得した WooCommerce を使い回す（1.0.3 のときは 11.2.0 のままだった）
+   起票し（マイルストーン `Version <次の版>`）、backlog の状態欄に書く（1.0.3 は R2-X1・R2-X2 を #94 で 1.0.4 に回した）
+3. **最新版**: `docker pull wordpress:cli` のあと `npx wp-env start --update` で起動し直してから `"$R" latest --env`。
+   `--update` を付けないと、前に取得した WooCommerce を使い回す（1.0.3 のときは 11.2.0 のままだった）。WP-CLI は
+   `--update` では取り直さない（#105）
+   - `wp-env cli: … WooCommerce <x.y.z>-beta.N` と出たら、版数なしの URL が trunk を返している（#110）。
+     `.wp-env.override.json` で安定版に固定して起動し直す（`.claude/rules/build-packaging.md`。1.0.4 で実施）
    - `WARN` が出たら `Tested up to`（x.y で書く）、有料版の `WC tested up to` と `WC requires at least`
-     （L-2）を上げるかを判断する。有料版を変えるなら、本体ヘッダー・readme・`SAAI_WOO_MIN_WC_VERSION` を揃え、
-     有料版の ZIP を組んで `bin/verify-woo-zip.sh` で確かめる
+     （L-2）を上げるかを判断する。Plugin Check は `Tested up to` が最新の WordPress より古いと
+     `outdated_tested_upto_header` を**エラー**にするので（1.0.4）、上げないと手順 5 のエラー 0 を満たせない。
+     有料版を変えるなら、本体ヘッダー・readme・`SAAI_WOO_MIN_WC_VERSION` を揃え、有料版の ZIP を組んで `bin/verify-woo-zip.sh` で確かめる
    - 依存している WooCommerce の関数（`.claude/rules/woocommerce.md`）が最新版にも残っているかを見る
 4. **テスト**: `composer verify`（lint・PHPStan・PHPUnit）。PHPUnit は tests サイトの DB を作り直すので、
    E2E の前に有効化・テーマ・パーマリンクを戻す（`.claude/rules/testing.md`）:
@@ -103,7 +107,7 @@ main が最後のタグより先に進んでいれば `prep`）。
    - Upgrade Notice を起草する（300 文字以内。直したことの要点と、更新後に利用者がすること）
    - AskUserQuestion で文を承認してもらう（停止）
 8. **照合**: `"$R" check <x.y.z>` が `DONE` になること
-9. **PR（停止）**: 変更があれば、承認を取ってから Issue（「無料版 <x.y.z> のリリース準備」）→ ブランチ
+9. **PR（停止）**: 変更があれば、承認を取ってから Issue（「無料版 <x.y.z> のリリース準備」、マイルストーン `Version <x.y.z>`）→ ブランチ
    `issue-<n>-release-<x-y-z>` → commit → push → PR（本文に `Closes #<n>`）の順に進める。CI（`ci-js.yml` の
    E2E を含む）が green になるのを待つ。`readme.txt` は配布物なので main へ直接コミットしない
 10. **報告**: 互換確認の表（最新版・各テスト・Plugin Check・CI）、ヘッダーを上げたかどうか、翻訳、次は `ship`
