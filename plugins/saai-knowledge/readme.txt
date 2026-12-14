@@ -3,7 +3,7 @@ Contributors:      shinobiashi
 Tags:               faq, knowledge-base, glossary, search, structured-data
 Requires at least:  6.9
 Tested up to:       7.2
-Stable tag:         1.0.4
+Stable tag:         1.0.5
 Requires PHP:       8.2
 License:            GPLv2 or later
 License URI:        https://www.gnu.org/licenses/gpl-2.0.html
@@ -109,6 +109,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 6. Term auto-linking tooltip shown on hover.
 
 == Changelog ==
+
+= 1.0.5 =
+* Fixed: in the Markdown versions of your content (`?format=markdown` and the RAG export's `content_markdown`), inline code that directly follows other inline code, or a code block that directly follows inline code in a list item, is now separated from it by a space. Their backticks ran together, so none of them closed, and HTML in the code, such as `<script>`, was rendered as HTML. Inline code that contains two or more backticks in a row and starts a line is now preceded by a space written as the character reference `&#32;`, which isn't displayed: Python-Markdown's fenced_code extension read such a line as the start of a code block when it ended in `}` or `"`, so HTML in the code block that followed was rendered as HTML. Run one full export to refresh records you have already imported; cached Markdown pages update on their own within a day.
 
 = 1.0.4 =
 * Fixed: in the Markdown versions of your content (`?format=markdown` and the RAG export's `content_markdown`), a code block inside a quote, a link, bold or italic text, the summary of a Details block, or a heading is now written as inline code on one line. Python-Markdown doesn't read a fenced code block inside a quote even with its fenced_code or extra extension; inside a link or emphasized text, the rest of the link or emphasis kept the code block from closing; and at the very start of a link or a heading, no Markdown library read it as a code block. Either way, HTML in a code sample with a blank line, such as `<script>`, was rendered as HTML. Line breaks in such code now show as spaces, as they already did in a list item or a table cell. Run one full export to refresh records you have already imported; cached Markdown pages update on their own within a day.
