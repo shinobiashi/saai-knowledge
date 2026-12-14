@@ -835,10 +835,13 @@ final class Markdown_Converter {
 	 * construct), not on every line escape_line_start() handles: a list
 	 * item's or quote's line starts with its marker, and a code block there
 	 * becomes a code span starting with "```" (convert_list(), the `pre`
-	 * case) that needs no escaping. The content of a heading or <summary>,
-	 * and a paragraph in a list item, quote or table cell, still gets one at
-	 * its start, which convert_children() sees as a line start; it isn't
-	 * displayed.
+	 * case) that needs no escaping. Inline content at the start of a block
+	 * element (a paragraph, heading, <summary>, quote, <div>, ...) still
+	 * gets one inside a list item, quote or table cell, where it isn't at
+	 * column 0, as convert_children() sees that start as a line start; it
+	 * isn't displayed. Inline content directly in an <li> or a table cell
+	 * gets none: convert_list() converts an item's children without
+	 * convert_children(), and a cell isn't one of BLOCK_ELEMENTS.
 	 *
 	 * @param string $line One fully assembled line of output.
 	 * @return string
