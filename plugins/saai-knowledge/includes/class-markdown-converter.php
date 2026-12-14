@@ -689,6 +689,9 @@ final class Markdown_Converter {
 	 * any ASCII punctuation, and Markdown.pl, PHP Markdown and
 	 * Python-Markdown all list `{`/`}` among their escapable characters.
 	 *
+	 * The control characters Python-Markdown deletes before parsing are
+	 * removed first (see strip_parser_markers()).
+	 *
 	 * @param string $text Plain text.
 	 * @return string
 	 */
@@ -696,7 +699,7 @@ final class Markdown_Converter {
 		$escaped = str_replace(
 			array( '\\', '`', '*', '_', '[', ']', '{', '}' ),
 			array( '\\\\', '\\`', '\\*', '\\_', '\\[', '\\]', '\\{', '\\}' ),
-			$text
+			self::strip_parser_markers( $text )
 		);
 
 		// Before `<`/`>` are replaced, so the `&` of the `&lt;`/`&gt;` added
@@ -704,6 +707,30 @@ final class Markdown_Converter {
 		$escaped = (string) preg_replace( '/&(?=[A-Za-z][A-Za-z0-9]*;|#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};)/', '&amp;', $escaped );
 
 		return str_replace( array( '<', '>' ), array( '&lt;', '&gt;' ), $escaped );
+	}
+
+	/**
+	 * Removes U+0002 and U+0003 (STX/ETX), which Python-Markdown deletes from
+	 * its input before parsing it (it uses them as placeholders of its own).
+	 *
+	 * Left in, they made what this converter wrote differ from what
+	 * Python-Markdown read once they were gone: one at the start of a line
+	 * hid a "~~~" or a long code span after it from escape_line_start() and
+	 * escape_code_span_line_start(), and one between backticks joined two
+	 * runs — two code spans, or a run inside code that render_inline_code()
+	 * or render_code_fence() measured as two shorter ones — so a code
+	 * sample's `<script>` rendered as a raw element in Python-Markdown
+	 * (Issue #107 review). They're removed from each piece of text and code
+	 * before it's measured and joined, not from the output at the end, where
+	 * removing them would itself join backtick runs. A `&#2;` in a post
+	 * survives kses and the_content; whether it reaches here depends on the
+	 * libxml2 version (2.13 drops it while parsing the HTML, 2.15 keeps it).
+	 *
+	 * @param string $text Text or code.
+	 * @return string
+	 */
+	private static function strip_parser_markers( string $text ): string {
+		return str_replace( array( "\u{2}", "\u{3}" ), '', $text );
 	}
 
 	/**
@@ -784,12 +811,14 @@ final class Markdown_Converter {
 	 * "``").
 	 *
 	 * Python-Markdown's fenced_code reads such a line as an opening fence
-	 * when it ends with `}` or `"` (```` ``` {attrs} ```` / ```` ``` hl_lines="…" ````),
-	 * since the code span's own closing backticks fit inside the attribute
-	 * list or the hl_lines value. The next real fence then closed it, and
-	 * the code block after that fence was parsed as Markdown, so a code
-	 * sample's `<script>` rendered as a raw element (Issue #107). CommonMark
-	 * isn't affected: a backtick fence's info string can't contain one.
+	 * with an attribute list or hl_lines (```` ``` {attrs} ```` /
+	 * ```` ``` hl_lines="…" ````) when it ends with `}`, or when a `"` or `'`
+	 * closes the hl_lines value there or on a later line: the code span's
+	 * own closing backticks fit inside either. The next real fence then
+	 * closed it, and the code block after that fence was parsed as Markdown,
+	 * so a code sample's `<script>` rendered as a raw element (Issue #107).
+	 * CommonMark isn't affected: a backtick fence's info string can't
+	 * contain a backtick.
 	 *
 	 * Only a code span is touched: in its line, the backticks are followed
 	 * by its code, while a fence from render_code_fence() ends its line
@@ -806,7 +835,10 @@ final class Markdown_Converter {
 	 * construct), not on every line escape_line_start() handles: a list
 	 * item's or quote's line starts with its marker, and a code block there
 	 * becomes a code span starting with "```" (convert_list(), the `pre`
-	 * case) that needs no escaping.
+	 * case) that needs no escaping. The content of a heading or <summary>,
+	 * and a paragraph in a list item, quote or table cell, still gets one at
+	 * its start, which convert_children() sees as a line start; it isn't
+	 * displayed.
 	 *
 	 * @param string $line One fully assembled line of output.
 	 * @return string
@@ -841,7 +873,7 @@ final class Markdown_Converter {
 	 * @return string
 	 */
 	private static function render_code_fence( string $code ): string {
-		$code = trim( (string) preg_replace( '/\r\n?/', "\n", $code ), "\n" );
+		$code = trim( (string) preg_replace( '/\r\n?/', "\n", self::strip_parser_markers( $code ) ), "\n" );
 
 		$fence = str_repeat( '`', max( 3, self::longest_backtick_run( $code ) + 1 ) );
 
@@ -880,7 +912,7 @@ final class Markdown_Converter {
 	 * @return string
 	 */
 	private static function render_inline_code( string $code ): string {
-		$code = (string) preg_replace( '/\r\n?|\n/', ' ', trim( $code ) );
+		$code = (string) preg_replace( '/\r\n?|\n/', ' ', trim( self::strip_parser_markers( $code ) ) );
 
 		if ( '' === $code ) {
 			return '';

@@ -426,6 +426,40 @@ class Test_Markdown_Converter extends WP_UnitTestCase {
 			"x  \n&#32;``` {`` ```\\}\n",
 			Markdown_Converter::convert( '<p>x<br><a name="n"><code>{``</code></a>}</p>' )
 		);
+
+		// A wrapper whose content starts with a space: the space is trimmed
+		// before the escape, or the code span would still start the line.
+		$this->assertSame(
+			"&#32;``` {`` ```\\}\n",
+			Markdown_Converter::convert( '<div><span> <code>{``</code></span>}</div>' )
+		);
+	}
+
+	/**
+	 * U+0002 and U+0003, which Python-Markdown deletes before parsing, are
+	 * removed from text and code: left in, one at the start of a line hid a
+	 * "~~~" or a long code span from the line-start escapes once it was gone,
+	 * and one between backticks joined two runs, so a code delimiter or
+	 * fence was no longer longer than the code's own backticks, and a code
+	 * sample's `<script>` rendered as raw HTML (Issue #107 review). libxml2
+	 * 2.13 already drops them while parsing the HTML, so the functions that
+	 * handle text and code are called directly.
+	 */
+	public function test_characters_python_markdown_deletes_are_removed() {
+		$this->assertSame( '~~~ \\{', Markdown_Converter::escape_text( "\u{2}~~~ \u{3}{" ) );
+
+		$inline = new \ReflectionMethod( Markdown_Converter::class, 'render_inline_code' );
+		$inline->setAccessible( true );
+		$this->assertSame( '````` ```` <script>y</script> `````', $inline->invoke( null, "```\u{2}` <script>y</script>" ) );
+
+		$fence = new \ReflectionMethod( Markdown_Converter::class, 'render_code_fence' );
+		$fence->setAccessible( true );
+		$this->assertSame( "`````\n````\n\n<script>y</script>\n`````", $fence->invoke( null, "```\u{3}`\n\n<script>y</script>" ) );
+
+		// Whether libxml2 keeps the character or drops it, the line-start
+		// escapes see the line's real start.
+		$this->assertSame( "&#126;~~\n", Markdown_Converter::convert( '<p>&#2;~~~</p>' ) );
+		$this->assertSame( "&#32;``` {`` ```\\}\n", Markdown_Converter::convert( '<p>&#3;<code>{``</code>}</p>' ) );
 	}
 
 	/**
