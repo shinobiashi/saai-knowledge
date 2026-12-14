@@ -5,9 +5,9 @@
 - タスク: Issue #107（無料版）— Markdown 出力で、0 桁目から3つ以上のバッククォートで始まるコードスパンを Python-Markdown の fenced_code が開きフェンスとして読む不具合（R1-X2（issue-94））と、コードスパン・フェンスのバッククォート同士が続いて閉じなくなる不具合（R1-X3（issue-94）。リスト項目の中の `<code>` + `<pre>`、隣り合う `<code>`）を直す。無料版を 1.0.5 に bump
 - 開始: 2026-12-14
 - PR: #112 https://github.com/shinobiashi/saai-knowledge/pull/112
-- 現在のステップ: 6（G2 依頼・CI 待ち）
+- 現在のステップ: 完了（最終報告済み。マージは人間）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 1 回 / 未収束（G1 で新規 1 件・保留）
+- Copilot: 依頼 2 回 / 収束（G2 で新規指摘なし、Approval recommended）
 - Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
@@ -21,3 +21,6 @@
 | 2026-12-14 19:05 | 3 | review-loop R2: **APPROVE**（R1-1・R1-2 とも解消、新規 Critical / High なし。独立レビューのミューテーション 9 件・STX / ETX の通しの描画）。R1-3 の記述（`&#32;` が付く箇所）の列挙が足りなかったので DESIGN・docblock を訂正（ff2b1a3）。範囲外 R2-X1（リンク先のバッククォート、Low）・R2-L1（`setAccessible()`、Low）を backlog へ。ループ終了 |
 | 2026-12-14 18:13 | 4 | 初回 push（HEAD cbe60c4、T=2026-12-14T09:13:18Z）、PR #112 作成（マイルストーン Version 1.0.5） |
 | 2026-12-14 18:28 | 6-7 | G1: CI green（cbe60c4）の後に両 bot へ依頼（Codex は @codex review、Copilot は gh pr edit で登録確認。Copilot は PR 作成時にも自動レビュー済み）。Codex「Didn't find any major issues」で収束。Copilot はスレッド 1 件（G1-1、テストの docblock の「no longer longer than」を重複語とする指摘。意味が逆になる提案なので誤検知・Low として保留、backlog へ）。修正なし |
+| 2026-12-14 18:30 | 7 | G1 の記録（64e4ad4）を push、保留 G1-1 に返信（未解決のまま）、ラウンドのサマリをコメント |
+| 2026-12-14 18:43 | 6-7 | G2: CI green（64e4ad4）の後に Copilot へ依頼（Codex は収束済み）。新規スレッド 0、本文「Approval recommended」で収束。両 bot 収束 |
+| 2026-12-14 18:45 | 8 | 最終報告（final-report.md） |
