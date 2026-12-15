@@ -6,12 +6,22 @@ on:
   pull_request:
     branches: [main]
 
+# Every job runs third-party code (composer install and its plugins, the
+# tests) and nothing here writes to GitHub, so the token is read-only no
+# matter what the repository's default workflow permissions are. Keeping it
+# out of .git/config is not enough on its own: setup-php also writes it to
+# composer's auth.json.
+permissions:
+  contents: read
+
 jobs:
   phpcs:
     name: PHPCS
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -35,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
@@ -79,6 +91,8 @@ jobs:
           --health-retries=5
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: shivammathur/setup-php@v2
         with:
