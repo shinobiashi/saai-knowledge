@@ -4,8 +4,8 @@
 - 記録: docs/reviews/issue-113-ci-read-only-token/
 - タスク: Issue #113（1.0.5）— `ci-js.yml` / `ci-php.yml` のジョブが書き込み権限の `GITHUB_TOKEN` を受け取らないようにする
 - 開始: 2026-12-15
-- PR: 未作成
-- 現在のステップ: 4（push と PR 作成）
+- PR: #118 https://github.com/shinobiashi/saai-knowledge/pull/118
+- 現在のステップ: 5〜6（CI 待ち → G1 の依頼）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
@@ -18,3 +18,4 @@
 | 2026-12-15 | 1 | 計画承認。ユーザー判断: `deploy-wporg.yml` の checkout にも `persist-credentials: false` を付ける（確かめるのは 1.0.5 のデプロイのとき）。リポジトリの既定を Read に変える設定は範囲外 |
 | 2026-12-15 | 2 | 実装。`actionlint` ok、`composer verify` green（PHPCS / PHPStan / PHPUnit 670 件）。JS・CSS の変更なしでビルドと E2E は CI で確かめる。範囲外の Plan-X1（`deploy-wporg.yml` のジョブの構成、Medium）を backlog に追記 |
 | 2026-12-15 | 3 | review-loop R1: **APPROVE**（Critical / High / Medium なし。自己レビュー + 独立レビュー〔Fable〕）。R1-1〜R1-4（Low、この差分の記述の言い過ぎ）を 455c778 と記録のコミットで修正。範囲外の R1-X1・R1-X2（Low）は backlog。Medium 以上が無いので R1 で終了 |
+| 2026-12-15 23:57 | 4 | 初回 push（HEAD b59d9de、T=2026-12-15T14:56:58Z）、PR #118 作成（マイルストーン Version 1.0.5、`Closes #113`） |
