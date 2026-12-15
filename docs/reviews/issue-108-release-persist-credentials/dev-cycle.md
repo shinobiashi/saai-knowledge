@@ -5,7 +5,7 @@
 - タスク: Issue #108（無料版 1.0.5）— `release.yml` の checkout に `persist-credentials: false` を付け、`contents: write` のトークンを `npm ci`・ビルドから読めないようにする（backlog R1-X1（issue-100））
 - 開始: 2026-12-14
 - PR: 未作成
-- 現在のステップ: 2（実装）
+- 現在のステップ: 3（review-loop R2）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
@@ -16,3 +16,6 @@
 | --- | --- | --- |
 | 2026-12-14 | 0 | main 670d230 から開始。作業ツリー clean、wp-env は起動済み（10030〜10033）。`softprops/action-gh-release@v2` の `token` 既定は `github.token`（API で Release を作るので git の資格情報は不要）、`make_latest` は未指定（API の既定 `true`）、immutable releases は無効。範囲外: リポジトリの既定のトークン権限が write で、`ci-js.yml` / `ci-php.yml` に `permissions:` が無い |
 | 2026-12-15 | 1 | 計画承認。ユーザー判断: (1) 確かめ方は試しのタグ（`v0.0.0-issue108`。push・Release とタグの削除はその時点で承認を取る）、(2) CI の既定トークン権限は別 Issue（Version 1.0.5）で起票 |
+| 2026-12-15 | 2 | 実装コミット 2 件（9002040 `release.yml` の checkout に `persist-credentials: false` とコメント、2d00e80 build-packaging.md と状態ファイル）。`actionlint` ok、`composer verify` green（PHPCS / PHPStan / PHPUnit 670 件）。JS の変更なしで build は省略。範囲外の件は Issue #113（Version 1.0.5）で起票 |
+| 2026-12-15 | 3 | review-loop R1: APPROVE（Critical / High なし。自己レビュー + 独立レビュー〔Fable〕）。R1-1（Medium、実走が未確認）は試しのタグで。R1-2（コメントとルールの言い切りが強い）・R1-3（試しのタグの手順を最上位へ）・R1-4（失敗時の片付け）・R1-6（開始日）は自分の記述なので Low でも修正（11e6980・cee4600）。R1-X1（ジョブの分割、Medium）・R1-X2〜X4・R1-L5（Low）は backlog |
+| 2026-12-15 12:05 | 3 | 試しのタグ（ユーザー承認）: `v0.0.0-issue108` を cee4600 に push → run 49452194296 green（https://github.com/shinobiashi/saai-knowledge/actions/runs/49452194296）。Release に `saai-knowledge.zip`（231,442 バイト）、checkout のログに `persist-credentials: false` と「Removing auth」（`--unset-all http.https://github.com/.extraheader`、`npm ci` より前）。試しの Release は一時的に Latest。`gh release delete --yes --cleanup-tag` で Release とリモートのタグを削除（ローカルのタグも gh が削除）、Latest は自動で v1.0.4 に戻り、draft も残っていない。ルールに反映し、backlog R1-X1（issue-100）を解消に |
