@@ -3,7 +3,7 @@
 - CI: あり（ただし `release.yml` はタグの push でだけ走るので、PR の CI はこの変更を確かめない。試しのタグで確かめる）
 - 記録: docs/reviews/issue-108-release-persist-credentials/
 - タスク: Issue #108（無料版 1.0.5）— `release.yml` の checkout に `persist-credentials: false` を付け、`contents: write` のトークンを `npm ci`・ビルドから読めないようにする（backlog R1-X1（issue-100））
-- 開始: 2026-12-15
+- 開始: 2026-12-14
 - PR: 未作成
 - 現在のステップ: 2（実装）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
