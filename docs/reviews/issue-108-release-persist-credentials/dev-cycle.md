@@ -5,9 +5,9 @@
 - タスク: Issue #108（無料版 1.0.5）— `release.yml` の checkout に `persist-credentials: false` を付け、`contents: write` のトークンを `npm ci`・ビルドから読めないようにする（backlog R1-X1（issue-100））
 - 開始: 2026-12-14
 - PR: #114 https://github.com/shinobiashi/saai-knowledge/pull/114
-- 現在のステップ: 6（G3 の依頼・待ち）
+- 現在のステップ: 完了（最終報告済み。マージは人間）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 2 回 / 未収束（G1 で 2 件、G2 で 1 件）
+- Copilot: 依頼 3 回 / 上限（G1 で 2 件・G2 で 1 件を修正、G3 の 1 件は既知の backlog R1-X1（issue-108）で保留）
 - Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
@@ -24,3 +24,6 @@
 | 2026-12-15 12:31 | 6-7 | G1: CI green（62921d2）の後に両 bot へ依頼（Codex は @codex review、Copilot は gh pr edit で登録確認）。Codex「Didn't find any major issues」で収束。Copilot はスレッド 2 件（G1-1 R2.md の修正後HEAD が未記入、G1-2 状態ファイルの PR 欄）、レビュー本文 2 本も同じ 2 件。どちらも記録の正確さで、手元で直していたものを 2fc549c で修正 |
 | 2026-12-15 12:32 | 7 | G1 の記録（fa21c07）を push、G1-1・G1-2 に返信して Resolve、ラウンドのサマリをコメント |
 | 2026-12-15 12:47 | 6-7 | G2: CI green（fa21c07）の後に Copilot へ依頼（Codex は収束済み）。新規スレッド 0、レビュー本文「Needs a closer look」に 1 件（G2-1: 試しの run が途中で落ちたときの draft を消す手順が無い）→ 3abbbf9 で修正。ワークフローは変わらないので試しのタグはやり直さない |
+| 2026-12-15 12:48 | 7 | G2 の記録（00e541b）を push、ラウンドのサマリをコメント（G2-1 はスレッドが無いのでサマリに） |
+| 2026-12-15 13:00 | 6-7 | G3: CI green（00e541b）の後に Copilot へ依頼（3 回目）。新規スレッド 0、レビュー本文「Needs a closer look」に 1 件（G3-1: 同じジョブの npm ci・ビルドから後続の Release アクションへの干渉。ジョブの分割の確認）。backlog R1-X1（issue-108）と同じ既知の範囲外の点なので保留。Copilot は上限 |
+| 2026-12-15 13:05 | 8 | 最終報告（final-report.md） |
