@@ -113,7 +113,7 @@ jobs:
       - name: Show WordPress and plugin versions
         run: |
           npx wp-env run tests-cli wp --context=cli core version
-          npx wp-env run tests-cli wp --context=cli plugin list --fields=name,status,version
+          npx wp-env run tests-cli wp --context=cli plugin list --fields=name,status,version --skip-update-check
 
       - run: npm run test:e2e
 
