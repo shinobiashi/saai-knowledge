@@ -31,7 +31,8 @@ CLAUDE.md のとおり、commit・push・PR の作成・マージ・タグの pu
 | `ship` | PR のマージ、`v<x.y.z>` タグの push、`deploy-wporg.yml` の実行（1 回の質問にまとめてよい。1.0.3 は「デプロイまで進める」で一括承認だった） |
 
 - タグの push には PreToolUse フック（`~/.claude/hooks/guard-tag-push.py`）でも確認が出る。
-- リモートのタグの削除は、デプロイに失敗したときだけ、理由を示して確認を取ってから行う。
+- リリースのタグ（`v<x.y.z>`）をリモートから消すのは、`release.yml` かデプロイが失敗したときだけ。理由を示して
+  確認を取ってから行う（ワークフローを変えたときの試しのタグの片付けは `.claude/rules/build-packaging.md`）。
 
 ## スクリプト
 
@@ -138,8 +139,10 @@ main が最後のタグより先に進んでいれば `prep`）。
 
 失敗したとき:
 
-- `release.yml` が落ちた: Release も SVN へのデプロイもまだ無い。直す修正が main に要るなら、修正のマージ後に
-  タグを打ち直す（リモートのタグの削除は確認を取ってから）
+- `release.yml` が落ちた: 公開の Release も SVN へのデプロイもまだ無い。ただし Release は draft で作ってから
+  公開されるので、途中で落ちると draft が残りうる。`gh release list` で確かめる。直す修正が main に要るなら、
+  修正のマージ後にタグを打ち直す（リモートのタグと、残った draft の削除は確認を取ってから。draft があれば
+  `gh release delete v<x.y.z> --yes --cleanup-tag` でタグごと消える）
 - `deploy-wporg.yml` が `Stable tag` の照合で落ちた: タグの時点の `readme.txt` が違う。直してタグを打ち直す
   （`check --tag` を通していれば起きない）
 - `deploy-wporg.yml` が SVN の段で落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
