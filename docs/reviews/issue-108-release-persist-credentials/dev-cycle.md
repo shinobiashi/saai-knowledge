@@ -5,10 +5,10 @@
 - タスク: Issue #108（無料版 1.0.5）— `release.yml` の checkout に `persist-credentials: false` を付け、`contents: write` のトークンを `npm ci`・ビルドから読めないようにする（backlog R1-X1（issue-100））
 - 開始: 2026-12-14
 - PR: #114 https://github.com/shinobiashi/saai-knowledge/pull/114
-- 現在のステップ: 6（G1 の依頼・待ち）
+- 現在のステップ: 6（G2 の依頼・待ち）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- Copilot: 依頼 1 回 / 未収束（G1 で 2 件）
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
 
@@ -21,3 +21,4 @@
 | 2026-12-15 12:05 | 3 | 試しのタグ（ユーザー承認）: `v0.0.0-issue108` を cee4600 に push → run 49452194296 green（https://github.com/shinobiashi/saai-knowledge/actions/runs/49452194296）。Release に `saai-knowledge.zip`（231,442 バイト）、checkout のログに `persist-credentials: false` と「Removing auth」（`--unset-all http.https://github.com/.extraheader`、`npm ci` より前）。試しの Release は一時的に Latest。`gh release delete --yes --cleanup-tag` で Release とリモートのタグを削除（ローカルのタグも gh が削除）、Latest は自動で v1.0.4 に戻り、draft も残っていない。ルールに反映し、backlog R1-X1（issue-100）を解消に |
 | 2026-12-15 | 3 | review-loop R2: **APPROVE**（R1 の Medium〔R1-1〕は試しの run で解消、新規 Critical / High なし。自己検証 + 独立検証）。新規 Low 3 件（R2-1 ジョブの分割を `release.yml` / `release-woo.yml` で書き分け、R2-2 失敗時のローカルのタグの削除、R2-3 R1.md の記録）はこの差分自身の記述なので修正。ループ終了 |
 | 2026-12-15 12:18 | 4 | 初回 push（HEAD 62921d2、T=2026-12-15T03:17:47Z）、PR #114 作成（マイルストーン Version 1.0.5、`Closes #108`） |
+| 2026-12-15 12:31 | 6-7 | G1: CI green（62921d2）の後に両 bot へ依頼（Codex は @codex review、Copilot は gh pr edit で登録確認）。Codex「Didn't find any major issues」で収束。Copilot はスレッド 2 件（G1-1 R2.md の修正後HEAD が未記入、G1-2 状態ファイルの PR 欄）、レビュー本文 2 本も同じ 2 件。どちらも記録の正確さで、手元で直していたものを 2fc549c で修正 |
