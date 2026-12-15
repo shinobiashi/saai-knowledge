@@ -107,6 +107,14 @@ jobs:
       - name: Start wp-env
         run: npx wp-env start
 
+      # WordPress and the plugin ZIPs in .wp-env.json are whatever is the latest
+      # stable release at run time, so log what the specs ran against.
+      # `--context=cli`: see bin/wp-env-configure-permalinks.sh.
+      - name: Show WordPress and plugin versions
+        run: |
+          npx wp-env run tests-cli wp --context=cli core version
+          npx wp-env run tests-cli wp --context=cli plugin list --fields=name,status,version --skip-update-check
+
       - run: npm run test:e2e
 
       - name: Upload Playwright report

@@ -83,8 +83,9 @@ main が最後のタグより先に進んでいれば `prep`）。
 3. **最新版**: `docker pull wordpress:cli` のあと `npx wp-env start --update` で起動し直してから `"$R" latest --env`。
    `--update` を付けないと、前に取得した WooCommerce を使い回す（1.0.3 のときは 11.2.0 のままだった）。WP-CLI は
    `--update` では取り直さない（#105）
-   - `wp-env cli: … WooCommerce <x.y.z>-beta.N` と出たら、版数なしの URL が trunk を返している（#110）。
-     `.wp-env.override.json` で安定版に固定して起動し直す（`.claude/rules/build-packaging.md`。1.0.4 で実施）
+   - `wp-env cli: … WooCommerce <x.y.z>-beta.N`（`-rc.N`）と出たら、trunk を取っている。`.wp-env.override.json` が
+     残っていないか、`.wp-env.json` の URL が `<slug>.latest-stable.zip#/<slug>.zip` の形かを見て直し、
+     `npx wp-env start --update` で起動し直す（`.claude/rules/testing.md`、#110）
    - `WARN` が出たら `Tested up to`（x.y で書く）、有料版の `WC tested up to` と `WC requires at least`
      （L-2）を上げるかを判断する。Plugin Check は `Tested up to` が最新の WordPress より古いと
      `outdated_tested_upto_header` を**エラー**にするので（1.0.4）、上げないと手順 5 のエラー 0 を満たせない。
