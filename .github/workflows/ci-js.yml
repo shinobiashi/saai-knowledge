@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 # Every job runs third-party code (npm ci's install scripts, the build, the
-# tests) and nothing here writes to GitHub, so the token is read-only no
+# tests) and no step needs GITHUB_TOKEN to write, so it is read-only no
 # matter what the repository's default workflow permissions are.
 permissions:
   contents: read
