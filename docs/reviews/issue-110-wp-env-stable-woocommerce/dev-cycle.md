@@ -4,8 +4,8 @@
 - 記録: docs/reviews/issue-110-wp-env-stable-woocommerce/
 - タスク: Issue #110（1.0.5）— `.wp-env.json` の WooCommerce などが trunk（ベータ版）を取るのを、安定版にする
 - 開始: 2026-12-15
-- PR: 未作成
-- 現在のステップ: 4（push と PR 作成）
+- PR: #117 https://github.com/shinobiashi/saai-knowledge/pull/117
+- 現在のステップ: 5-6（CI 待ちと G1 の依頼）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
@@ -18,3 +18,4 @@
 | 2026-12-15 | 1 | 計画承認。URL は `<slug>.latest-stable.zip#/<slug>.zip`、ほかの 3 プラグインもそろえる、ベータ版での確認のジョブは作らない、CI は版をログに出すだけ |
 | 2026-12-15 | 2 | `npx wp-env start --update` exit 0。4 プラグインとも取り直し（inode と更新時刻が変化）、dev・tests とも `plugins/woocommerce` に 11.3.2、有料版も有効。`release-free.sh latest --env` の wp-env の 2 行が OK。E2E 32 passed、`composer verify` green（PHPUnit 670 件）。ディレクトリ名がずれると有効化が exit 1 になることはダミーのプラグインで確認 |
 | 2026-12-15 | 3 | review-loop R1: **APPROVE**（Critical / High / Medium なし。自己レビュー + 独立レビュー〔Fable〕）。R1-1（`plugin list` の更新チェック）・R1-2（ディレクトリ名の決まり方の記述）・R1-3（開発中の版を試す手順の不足）は Low だがこの差分自身のものなので 3fe205f で修正。範囲外 R1-X1（Low）は backlog。Medium 以上が無いので R1 で終了 |
+| 2026-12-15 19:35 | 4 | 初回 push（HEAD 5a873ef、T=2026-12-15T10:35:28Z）、PR #117 作成（マイルストーン Version 1.0.5、`Closes #110`） |
