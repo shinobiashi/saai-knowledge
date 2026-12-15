@@ -1,5 +1,16 @@
 name: Release
 
+# Builds the free plugin's (saai-knowledge) ZIP from a v<x.y.z> tag and
+# attaches it to a published GitHub Release. WordPress.org gets the version
+# only from deploy-wporg.yml, which is run by hand afterwards.
+#
+# The checkout does not leave the write token in .git/config, where the
+# steps that run third-party code (npm ci's install scripts, the build)
+# could read it, and no run step is given the token. The release action
+# takes it as its own token input (default github.token) and creates the
+# release through the API, so it needs no git credentials. This closes the
+# .git/config route only: code run by an earlier step can still tamper with
+# the later steps of the same job, so a real boundary needs separate jobs.
 on:
   push:
     tags:
@@ -14,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
