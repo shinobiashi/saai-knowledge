@@ -145,6 +145,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 
 == Upgrade Notice ==
 
+= 1.0.5 =
+Code samples no longer render as HTML in the Markdown and RAG export when inline code directly follows other inline code, a code block follows inline code in a list item, or inline code with a run of backticks starts a line. If you use the RAG export, run one full export.
+
 = 1.0.4 =
 Editors, Authors, and Contributors can now open the FAQ, Knowledge Base, and Glossary lists, and Categories and Tags are now in the SAAI Knowledge menu. Code blocks in quotes, links, or headings no longer render as HTML in the Markdown and RAG export. If you use the RAG export, run one full export.
 
