@@ -172,3 +172,5 @@
 | 2026-12-21 | R1-L11（issue-116） | Low | bin/release-trial.sh（`cmd_check` の終わり） | `check` は Latest が読めなくても何も出さない。WARN を出す | 未起票 |
 | 2026-12-21 | R2-3（issue-116） | Low | bin/release-trial.sh（`cmd_check`） | タグが origin に無いときの FAIL「push it first (bin/release-trial.sh plan prints the commands)」は、試しのタグ以外では合わない（`check v1.0.6` で本番のタグの push を勧める形になる）。`clean` が受け付ける名前のときだけ `plan` を案内する。R1-L4（issue-116）と同じ系統 | 未起票 |
 | 2026-12-21 | R2-4（issue-116） | Low | bin/release-trial.sh（`q` の `run`） | `q run` に空のコミットを渡す呼び出しが無くなり、コメントの「(on any if empty)」とその分岐は使われていない。分岐とコメントを消す | 未起票 |
+| 2026-12-21 | G3-2（issue-116） | 誤検知 | bin/release-trial.sh（`check_woo_release`） | Copilot は、公開された有料版の Release に `gh release edit <tag> --draft=true` を表示する分岐を「本番を誤って非公開化する」と指摘した。有料版の Release は本番でも draft のまま保管する決まり（build-packaging.md）なので、draft に戻すのが正しい。消すコマンドにしないのは本番の ZIP を残すため（R1-3） | 対応不要（設計どおり。PR #122 の G3 で説明） |
+| 2026-12-21 | G3-3（issue-116） | Low | bin/release-trial.sh 全体 | 実際の gh での権限・API の応答・やり直しの状態は、読み取りだけでしか確かめていない（タグの push から片付けまでは未検証）。最初に使う #115 の試しで確かめ、合わない所があれば直す。権限の件は R1-L9（issue-116） | 未起票（#115 で確かめる） |
