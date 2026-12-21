@@ -47,6 +47,10 @@ run)
 		[ "$1" = --workflow ] && wf="$2"
 		shift
 	done
+	if [ -f "$FX/runs-fail-$wf" ]; then
+		echo 'gh: Server Error (HTTP 500)' >&2
+		exit 1
+	fi
 	if [ -f "$FX/runs-$wf.json" ]; then cat "$FX/runs-$wf.json"; else echo '[]'; fi
 	;;
 api)
@@ -67,7 +71,10 @@ api)
 		cat "$FX/releases.json"
 		;;
 	'repos/{owner}/{repo}/releases/latest')
-		if [ -f "$FX/latest.json" ]; then
+		if [ -f "$FX/latest-fail" ]; then
+			echo 'gh: Server Error (HTTP 500)' >&2
+			exit 1
+		elif [ -f "$FX/latest.json" ]; then
 			cat "$FX/latest.json"
 		else
 			echo '{"message":"Not Found","status":"404"}'
@@ -115,6 +122,10 @@ done
 if [ "${1:-}" = tag ] && [ $# -gt 1 ] && [ "$2" != -l ] && [ "$2" != --list ]; then
 	printf 'git %s\n' "$*" >>"$LOG/forbidden.log"
 	exit 1
+fi
+if [ "${1:-}" = ls-remote ] && [ -f "$FX/ls-remote-fail" ]; then
+	echo 'fatal: Could not read from remote repository.' >&2
+	exit 128
 fi
 exec "$REAL_GIT" "$@"
 SH
@@ -385,6 +396,54 @@ reset
 touch "$FX/releases-fail"
 t "clean stops when the releases cannot be listed" 2 clean "$FT"
 
+reset
+local_tag "$FT" "$BRC"
+set_releases "$(release 107 "$FT" false false)"
+t "clean: one release, the tag only in this clone" 1 clean "$FT"
+has "gh release delete $FT --yes"
+has "git tag -d $FT"
+hasnt "--cleanup-tag"
+hasnt "git push origin"
+
+reset
+remote_tag "$WT" "$BRC"
+local_tag "$WT" "$MAINC"
+t "clean refuses a woo tag whose local copy is on main" 2 clean "$WT"
+has "${MAINC:0:7} is on main"
+
+reset
+remote_tag "$FT" "$BRC"
+touch "$FX/runs-fail-release.yml"
+t "clean stops when the runs cannot be listed" 1 clean "$FT"
+has "could not list the runs of release.yml"
+hasnt "git push origin"
+
+reset
+touch "$FX/ls-remote-fail"
+t "clean stops when origin's tags cannot be read" 2 clean "$FT"
+has "could not read origin's tags"
+
+reset
+touch "$FX/latest-fail"
+t "clean: the Latest cannot be read" 1 clean "$FT"
+has "could not read the Latest release"
+hasnt "DONE"
+
+reset
+remote_tag "$FT" "$BRC"
+echo 'not json' >"$FX/releases.json"
+t "clean stops on releases it cannot read" 2 clean "$FT"
+has "could not read releases.json"
+hasnt "git push origin"
+hasnt "DONE"
+
+reset
+remote_tag "$FT" "$BRC"
+echo 'not json' >"$FX/runs-release.yml.json"
+t "clean stops on runs it cannot read" 2 clean "$FT"
+has "could not read runs.json"
+hasnt "git push origin"
+
 # --- plan --------------------------------------------------------------------
 
 reset
@@ -437,6 +496,30 @@ reset
 remote_tag "$WT" "$MAINC" annotated
 t "plan woo: the release tag exists" 1 plan woo 9
 has "it is the add-on's release tag"
+
+reset
+touch "$FX/releases-fail"
+t "plan: the releases cannot be listed" 1 plan free 9
+has "could not list the releases"
+hasnt "git tag $FT"
+
+reset
+echo 'not json' >"$FX/releases.json"
+t "plan stops on releases it cannot read" 2 plan free 9
+has "could not read releases.json"
+hasnt "git tag $FT"
+
+reset
+touch "$FX/ls-remote-fail"
+t "plan: origin's tags cannot be read" 1 plan free 9
+has "could not read origin's tags"
+hasnt "git tag $FT"
+
+reset
+touch "$FX/latest-fail"
+t "plan: the Latest cannot be read" 0 plan free 9
+has "could not read the Latest release"
+hasnt "Latest release: none"
 
 reset
 t "plan: bad kind" 2 plan both 9
@@ -510,6 +593,52 @@ t "check --expect-failure: a release was made" 1 check woo-v0.0.0 --expect-failu
 has "1 release(s) for woo-v0.0.0"
 
 reset
+remote_tag woo-v0.0.0 "$BRC"
+set_runs release-woo.yml "$(run_json 23 completed success "$BRC" 2026-12-21T10:00:00Z)"
+t "check --expect-failure: the run succeeded" 1 check woo-v0.0.0 --expect-failure
+has "run 23: success, not the expected failure"
+hasnt "as expected"
+
+reset
+set_runs release-woo.yml "$(run_json 24 completed failure "$MAINC" 2026-11-21T10:00:00Z)"
+t "check: the tag is not on origin (an earlier trial's run is listed)" 1 check woo-v0.0.0 --expect-failure
+has "tag woo-v0.0.0 is not on origin"
+hasnt "as expected"
+
+reset
+touch "$FX/ls-remote-fail"
+t "check: origin's tags cannot be read" 1 check "$FT"
+has "could not read origin's tags"
+
+reset
+remote_tag "$FT" "$BRC"
+touch "$FX/runs-fail-release.yml"
+t "check: the runs cannot be listed" 1 check "$FT"
+has "could not list the runs of release.yml"
+
+reset
+remote_tag "$FT" "$BRC"
+echo 'not json' >"$FX/runs-release.yml.json"
+t "check stops on runs it cannot read" 2 check "$FT"
+has "could not read runs.json"
+
+reset
+remote_tag "$FT" "$BRC"
+set_runs release.yml "$(run_json 25 completed success "$BRC" 2026-12-21T10:00:00Z)"
+touch "$FX/releases-fail"
+t "check: the releases cannot be listed" 1 check "$FT"
+has "could not list the releases"
+hasnt "no release for"
+
+reset
+remote_tag "$FT" "$BRC"
+set_runs release.yml "$(run_json 26 completed success "$BRC" 2026-12-21T10:00:00Z)"
+set_releases "$(release 108 "$FT" false false "[$(asset 1008 saai-knowledge.zip)]")"
+t "check free: the ZIP cannot be downloaded" 1 check "$FT"
+has "could not download saai-knowledge.zip"
+hasnt "is attached and has"
+
+reset
 remote_tag "$WT" "$BRC" annotated
 set_runs release-woo.yml "$(run_json 22 completed success "$BRC" 2026-12-21T10:00:00Z)"
 set_releases "$(release 206 "$WT" true false "[$(asset 2061 saai-knowledge-for-woocommerce.zip),$(asset 2062 saai-knowledge-for-woocommerce.zip.sha256)]" '> [!CAUTION]\n> Built from a branch.')"
@@ -542,7 +671,15 @@ set_releases "$(release 207 "$WT" false false "[$(asset 2071 saai-knowledge-for-
 cp "$W/woo.zip" "$FX/asset-2071"
 t "check woo: published, one asset" 1 check "$WT"
 has "is published: anyone can download the paid add-on"
+has "gh release edit $WT --draft=true"
+hasnt "gh release delete"
 has "assets are 'saai-knowledge-for-woocommerce.zip'"
+
+set_releases "$(release 208 "$WT" true false "[$(asset 2081 saai-knowledge-for-woocommerce.zip),$(asset 2082 saai-knowledge-for-woocommerce.zip.sha256)]")"
+printf '%s  saai-knowledge-for-woocommerce.zip\n' "$WOO_SUM" >"$FX/asset-2082"
+t "check woo: the assets cannot be downloaded" 1 check "$WT"
+has "could not download the assets"
+hasnt "SHA-256 matches"
 
 reset
 t "check: not a release tag" 2 check foo

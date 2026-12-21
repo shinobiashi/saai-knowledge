@@ -27,8 +27,10 @@
 # commit is on main: clean up an add-on trial before merging.
 #
 # Checks print OK / FAIL / WARN / INFO lines; the script exits 1 if any FAIL
-# was printed, and 2 on a usage error or a refused tag. Works with macOS's
-# bash 3.2. bin/release-trial-test.sh tests it against a fake gh.
+# was printed. It stops with an error line and exit 2 (no verdict) on a usage
+# error, a refused tag, an answer from gh it cannot read, and in clean when
+# origin's tags or the releases cannot be read. Works with macOS's bash 3.2.
+# bin/release-trial-test.sh tests it against a fake gh.
 set -uo pipefail
 
 FAILS=0
@@ -57,6 +59,7 @@ finish() {
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run this inside the repository"
 cd "$ROOT" || die "cannot cd to $ROOT"
+command -v python3 >/dev/null 2>&1 || die "python3 is needed: it reads gh's JSON"
 
 FREE_ZIP=saai-knowledge.zip
 WOO_SLUG=saai-knowledge-for-woocommerce
@@ -133,6 +136,16 @@ elif query == 'active':  # runs that have not finished: id, status
 else:
     sys.exit('unknown query ' + query)
 PY
+}
+
+# Runs q and puts its output in the variable named first. A query that fails
+# (JSON it cannot read) stops the script: read as empty, it would say there is
+# no release or no run left.
+qset() { # <variable> <query> <file> [args...]
+	local _qset_out _qset_var="$1"
+	shift
+	_qset_out="$(q "$@")" || die "could not read $(basename "$2") (query $1); see the error above"
+	printf -v "$_qset_var" '%s' "$_qset_out"
 }
 
 # All of the repository's releases, drafts included (a draft shows only to
@@ -280,7 +293,7 @@ cmd_plan() {
 			fi
 		fi
 		if [ "${rels:-}" != unknown ]; then
-			c="$(q releases "$TMP/releases.json" "$t")"
+			qset c releases "$TMP/releases.json" "$t"
 			if [ -n "$c" ]; then
 				fail "a release for $t exists ($(printf '%s\n' "$c" | cut -f2 | tr '\n' ' ')): bin/release-trial.sh clean $t"
 			fi
@@ -320,19 +333,25 @@ cmd_check() {
 	esac
 	kind_of "$tag" || die "$tag is not a v* or woo-v* tag"
 
+	# The run is picked by the tag's commit: runs stay listed under a tag name
+	# after the tag is deleted, so without the tag an earlier trial's run
+	# (woo-v0.0.0 is tried under the same name every time) would pass for this
+	# one.
 	if ! commit="$(remote_tag_commit "$tag")"; then
 		fail "could not read origin's tags"
-		commit=""
+		finish
 	elif [ -z "$commit" ]; then
-		warn "tag $tag is not on origin: looking at its newest run, whatever commit that ran on"
+		fail "tag $tag is not on origin: push it first (bin/release-trial.sh plan prints the commands)"
+		finish
 	fi
 	if ! load_runs "$WF" "$tag" "$TMP/runs.json"; then
 		fail "could not list the runs of $WF: $(tail -1 "$TMP/gh.err")"
 		finish
 	fi
-	run="$(q run "$TMP/runs.json" "$commit")"
+	qset run run "$TMP/runs.json" "$commit"
 	if [ -z "$run" ]; then
-		if [ "$(q count "$TMP/runs.json")" -gt 0 ]; then
+		qset n count "$TMP/runs.json"
+		if [ "$n" -gt 0 ]; then
 			fail "no $WF run for $tag on $(short "$commit") yet (the runs listed for this tag name are on other commits: earlier trials)"
 		else
 			fail "no $WF run for $tag yet: it shows a few seconds after the push"
@@ -345,10 +364,10 @@ cmd_check() {
 		info "to wait for it: gh run watch $id --exit-status"
 		finish
 	fi
-	[ -n "$commit" ] && ok "run $id is on the tag's commit $(short "$sha")"
+	ok "run $id is on the tag's commit $(short "$sha")"
 
 	if load_runs "$OTHER_WF" "$tag" "$TMP/other.json"; then
-		n="$(q count "$TMP/other.json")"
+		qset n count "$TMP/other.json"
 		if [ "$n" -eq 0 ]; then ok "$OTHER_WF did not run for $tag"; else fail "$OTHER_WF also ran for $tag ($n runs)"; fi
 	else
 		warn "could not list the runs of $OTHER_WF"
@@ -358,7 +377,7 @@ cmd_check() {
 		fail "could not list the releases: $(tail -1 "$TMP/gh.err")"
 		finish
 	fi
-	rel="$(q releases "$TMP/releases.json" "$tag")"
+	qset rel releases "$TMP/releases.json" "$tag"
 	n="$(count_lines "$rel")"
 
 	if [ "$expect" = failure ]; then
@@ -392,10 +411,11 @@ cmd_check() {
 }
 
 check_free_release() { # <tag> <release id> <state> <prerelease|release>
-	local aid name url list
+	local assets aid name url list
 	if [ "$3" = published ]; then ok "the release for $1 is published"; else fail "the release for $1 is a $3: release.yml publishes it"; fi
 	[ "$4" = prerelease ] && info "it is a prerelease"
-	IFS=$'\t' read -r aid name url <<<"$(q assets "$TMP/releases.json" "$2" | awk -F '\t' -v n="$FREE_ZIP" '$2 == n')"
+	qset assets assets "$TMP/releases.json" "$2"
+	IFS=$'\t' read -r aid name url <<<"$(printf '%s\n' "$assets" | awk -F '\t' -v n="$FREE_ZIP" '$2 == n')"
 	if [ -z "${aid:-}" ]; then
 		fail "the release for $1 has no $FREE_ZIP"
 		return
@@ -413,13 +433,17 @@ check_free_release() { # <tag> <release id> <state> <prerelease|release>
 }
 
 check_woo_release() { # <tag> <release id> <state>
-	local assets names aid name url zip_id sum_id code expected actual out
+	local assets names aid name url zip_id sum_id code expected actual out caution
 	if [ "$3" = draft ]; then
 		ok "the release for $1 is a draft"
 	else
-		fail "the release for $1 is published: anyone can download the paid add-on. Delete it now (gh release delete $1 --yes --cleanup-tag)"
+		# Not a delete: the tag may be the add-on's release, whose ZIP is the
+		# copy uploaded to WooCommerce.com (clean refuses a tag on main).
+		fail "the release for $1 is published: anyone can download the paid add-on"
+		info "after approval, make it a draft again at once, then look at it (for a trial, clean deletes it after that):"
+		cmd "gh release edit $1 --draft=true"
 	fi
-	assets="$(q assets "$TMP/releases.json" "$2")"
+	qset assets assets "$TMP/releases.json" "$2"
 	names="$(printf '%s\n' "$assets" | cut -f2 | sort | tr '\n' ' ')"
 	if [ "$names" = "$WOO_SLUG.zip $WOO_SLUG.zip.sha256 " ]; then
 		ok "assets: $WOO_SLUG.zip and $WOO_SLUG.zip.sha256"
@@ -451,11 +475,12 @@ check_woo_release() { # <tag> <release id> <state>
 		code="$(curl -s -o /dev/null -w '%{http_code}' "$url")"
 		if [ "$code" = 404 ]; then ok "$name: 404 to a client that is not signed in"; else fail "$name: $code, not 404, to a client that is not signed in ($url)"; fi
 	done <<<"$assets"
-	[ "$(q caution "$TMP/releases.json" "$2")" = yes ] && info "the release body starts with a CAUTION (the commit is not on main, as expected for a trial)"
+	qset caution caution "$TMP/releases.json" "$2"
+	[ "$caution" = yes ] && info "the release body starts with a CAUTION (the commit is not on main, as expected for a trial)"
 }
 
 cmd_clean() {
-	local tag="${1:-}" rc lc c rels n left=0 latest newest id state pre
+	local tag="${1:-}" rc lc c rels n left=0 latest newest id state pre active
 	local -a todo
 	[ $# -le 1 ] || die "usage: clean <tag>"
 	case "$tag" in
@@ -472,7 +497,7 @@ cmd_clean() {
 	rc="$(remote_tag_commit "$tag")" || die "could not read origin's tags"
 	lc="$(local_tag_commit "$tag")"
 	load_releases || die "could not list the releases: $(tail -1 "$TMP/gh.err")"
-	rels="$(q releases "$TMP/releases.json" "$tag")"
+	qset rels releases "$TMP/releases.json" "$tag"
 	n="$(count_lines "$rels")"
 
 	# An add-on trial tag has a release tag's name: refuse it when its commit
@@ -494,7 +519,8 @@ cmd_clean() {
 	# A run still going can make the release (and the tag) after they are
 	# deleted.
 	if load_runs "$WF" "$tag" "$TMP/runs.json"; then
-		c="$(q active "$TMP/runs.json" | head -1)"
+		qset active active "$TMP/runs.json"
+		c="${active%%$'\n'*}"
 		if [ -n "$c" ]; then
 			fail "run ${c%%$'\t'*} is ${c#*$'\t'}: wait for it to finish (gh run watch ${c%%$'\t'*}), then run clean again"
 			finish
@@ -548,7 +574,7 @@ cmd_clean() {
 		fail "could not read the Latest release: $(tail -1 "$TMP/gh.err")"
 		finish
 	fi
-	newest="$(q newest "$TMP/releases.json")"
+	qset newest newest "$TMP/releases.json"
 	if [ -z "$newest" ]; then
 		info "no v<x.y.z> release to compare the Latest (${latest:-none}) with"
 	elif [ "$latest" = "$newest" ]; then
