@@ -127,6 +127,14 @@ if [ "${1:-}" = ls-remote ] && [ -f "$FX/ls-remote-fail" ]; then
 	echo 'fatal: Could not read from remote repository.' >&2
 	exit 128
 fi
+if [ "${1:-}" = fetch ] && [ "${!#}" = main ] && [ -f "$FX/fetch-main-fail" ]; then
+	echo 'fatal: Could not read from remote repository.' >&2
+	exit 128
+fi
+if [ "${1:-}" = merge-base ] && [ -f "$FX/merge-base-fail" ]; then
+	echo 'fatal: Not a valid commit name' >&2
+	exit 128
+fi
 exec "$REAL_GIT" "$@"
 SH
 
@@ -514,6 +522,20 @@ t "plan free: HEAD on main is fine for a v0.0.0 tag" 0 plan free 9
 hasnt "is on origin/main"
 
 reset
+touch "$FX/fetch-main-fail"
+t "plan woo: origin/main cannot be fetched" 1 plan woo 9
+has "cannot tell whether HEAD is on main"
+hasnt "git tag $WT"
+t "plan free: origin/main cannot be fetched (a warning)" 0 plan free 9
+has "may be stale"
+
+reset
+touch "$FX/merge-base-fail"
+t "plan woo: cannot tell whether HEAD is on main" 1 plan woo 9
+has "could not tell whether HEAD"
+hasnt "git tag $WT"
+
+reset
 touch "$FX/releases-fail"
 t "plan: the releases cannot be listed" 1 plan free 9
 has "could not list the releases"
@@ -549,6 +571,12 @@ set_runs release.yml "$(run_json 12 completed success "$BRC" 2026-12-21T10:00:00
 set_releases "$(release 105 "$FT" false false "[$(asset 1005 saai-knowledge.zip)]")"
 cp "$W/free.zip" "$FX/asset-1005"
 set_latest "$FT"
+t "check refuses a tag with shell characters" 2 check 'v0.0.0-issue9;echo'
+has "refusing"
+# shellcheck disable=SC2016 # the tag holds a literal $(...)
+t "check refuses a tag with a command substitution" 2 check 'woo-v1.0.0$(echo)'
+has "refusing"
+
 t "check free: success" 0 check "$FT"
 has "run 12 is on the tag's commit"
 has "release-woo.yml did not run"

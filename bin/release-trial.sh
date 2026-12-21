@@ -267,13 +267,22 @@ cmd_plan() {
 		# fail at bin/verify-woo-zip.sh --tag before making any release.
 		tags=("woo-v$ver" "woo-v0.0.0")
 	fi
-	if ! git fetch -q origin main 2>/dev/null; then
-		warn "git fetch origin main failed: the workflow comparison below may be stale"
-	fi
 	# A woo-v<x.y.z> tag on a commit main has is the add-on's release, and
 	# clean refuses it (a branch with no commits of its own, or one merged).
-	if [ "$kind" = woo ] && git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null; then
-		fail "HEAD $(short "$head") is on origin/main: a ${tags[0]} tag there is the add-on's release, which clean refuses; tag a commit of the pull request's own"
+	# That needs an up-to-date origin/main, so the add-on stops without one.
+	if ! git fetch -q origin main 2>/dev/null; then
+		if [ "$kind" = woo ]; then
+			fail "git fetch origin main failed: cannot tell whether HEAD is on main, where a ${tags[0]} tag is the add-on's release"
+		else
+			warn "git fetch origin main failed: the workflow comparison below may be stale"
+		fi
+	elif [ "$kind" = woo ]; then
+		git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null
+		case $? in
+		0) fail "HEAD $(short "$head") is on origin/main: a ${tags[0]} tag there is the add-on's release, which clean refuses; tag a commit of the pull request's own" ;;
+		1) ;;
+		*) fail "could not tell whether HEAD $(short "$head") is on origin/main" ;;
+		esac
 	fi
 	# shellcheck disable=SC2086 # $files is a list of paths without spaces
 	git diff --quiet refs/remotes/origin/main HEAD -- $files 2>/dev/null
@@ -339,6 +348,8 @@ cmd_check() {
 	*) die "usage: check <tag> [--expect-failure]" ;;
 	esac
 	kind_of "$tag" || die "$tag is not a v* or woo-v* tag"
+	# The tag goes into the commands printed below, which are copied into a shell.
+	[[ "$tag" =~ ^(woo-)?v[0-9A-Za-z._-]+$ ]] || die "refusing $tag: a tag here has only letters, digits, '.', '_' and '-'"
 
 	# The run is picked by the tag's commit: runs stay listed under a tag name
 	# after the tag is deleted, so without the tag an earlier trial's run
