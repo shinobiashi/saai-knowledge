@@ -607,8 +607,11 @@ hasnt "as expected"
 
 reset
 touch "$FX/ls-remote-fail"
+set_runs release.yml "$(run_json 27 completed success "$MAINC" 2026-12-21T10:00:00Z)"
 t "check: origin's tags cannot be read" 1 check "$FT"
 has "could not read origin's tags"
+hasnt "is on the tag's commit"
+hasnt "run 27"
 
 reset
 remote_tag "$FT" "$BRC"
@@ -621,6 +624,23 @@ remote_tag "$FT" "$BRC"
 echo 'not json' >"$FX/runs-release.yml.json"
 t "check stops on runs it cannot read" 2 check "$FT"
 has "could not read runs.json"
+
+reset
+remote_tag "$FT" "$BRC"
+set_runs release.yml "$(run_json 28 completed success "$BRC" 2026-12-21T10:00:00Z)"
+echo 'not json' >"$FX/runs-release-woo.yml.json"
+t "check stops on the other workflow's runs it cannot read" 2 check "$FT"
+has "could not read other.json"
+hasnt "also ran"
+
+reset
+remote_tag woo-v0.0.0 "$BRC"
+set_runs release-woo.yml "$(run_json 29 completed failure "$BRC" 2026-12-21T10:00:00Z)"
+echo 'not json' >"$FX/releases.json"
+t "check --expect-failure stops on releases it cannot read" 2 check woo-v0.0.0 --expect-failure
+has "could not read releases.json"
+hasnt "no release for"
+hasnt "DONE"
 
 reset
 remote_tag "$FT" "$BRC"

@@ -27,9 +27,11 @@
 # commit is on main: clean up an add-on trial before merging.
 #
 # Checks print OK / FAIL / WARN / INFO lines; the script exits 1 if any FAIL
-# was printed. It stops with an error line and exit 2 (no verdict) on a usage
-# error, a refused tag, an answer from gh it cannot read, and in clean when
-# origin's tags or the releases cannot be read. Works with macOS's bash 3.2.
+# was printed. It stops with an error line and exit 2 (no verdict) when it
+# cannot go on: a usage error, a refused tag, no python3, a release or run
+# list from gh that it cannot read, the add-on's version it cannot read
+# (plan), and origin's tags or the release list it cannot get (clean). Other
+# failures to reach GitHub are FAIL lines. Works with macOS's bash 3.2.
 # bin/release-trial-test.sh tests it against a fake gh.
 set -uo pipefail
 
