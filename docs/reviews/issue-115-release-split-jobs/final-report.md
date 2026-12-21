@@ -39,7 +39,7 @@
 
 | ID | bot | 重大度 | 内容 | コミット | スレッド |
 | --- | --- | --- | --- | --- | --- |
-| G2-1 | Copilot | Low | 最終報告が G1-1 の保留と G2 の状態を反映していない | G2 の修正コミット（G2.md に sha） | https://github.com/shinobiashi/saai-knowledge/pull/123#discussion_r5000224694 |
+| G2-1 | Copilot | Low | 最終報告が G1-1 の保留と G2 の状態を反映していない | 3626b52 | https://github.com/shinobiashi/saai-knowledge/pull/123#discussion_r5000224694 |
 
 ### 修正しなかった指摘（PR 上で未解決のまま残してある）
 
