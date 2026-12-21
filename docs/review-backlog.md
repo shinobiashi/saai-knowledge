@@ -170,3 +170,5 @@
 | 2026-12-21 | R1-L9（issue-116） | Low | bin/release-trial.sh（gh と origin） | gh は `{owner}/{repo}`（gh の既定のリポジトリや `GH_REPO`）を、タグは `git ls-remote origin` を見るので、リモートが複数あると別のリポジトリを突き合わせうる。draft は push 権限のあるトークンにしか返らないので、権限の無いトークンでは「Release なし」で DONE になりうる（文書が根拠で未実測）。冒頭で `gh api repos/{owner}/{repo} --jq .permissions.push` を確かめる | 未起票 |
 | 2026-12-21 | R1-L10（issue-116） | Low | bin/release-trial.sh（`cmd_plan`） | `git fetch origin <ブランチ>` がネットワークで失敗しても「is not on origin: push it first」と出る。失敗の理由を添える | 未起票 |
 | 2026-12-21 | R1-L11（issue-116） | Low | bin/release-trial.sh（`cmd_check` の終わり） | `check` は Latest が読めなくても何も出さない。WARN を出す | 未起票 |
+| 2026-12-21 | R2-3（issue-116） | Low | bin/release-trial.sh（`cmd_check`） | タグが origin に無いときの FAIL「push it first (bin/release-trial.sh plan prints the commands)」は、試しのタグ以外では合わない（`check v1.0.6` で本番のタグの push を勧める形になる）。`clean` が受け付ける名前のときだけ `plan` を案内する。R1-L4（issue-116）と同じ系統 | 未起票 |
+| 2026-12-21 | R2-4（issue-116） | Low | bin/release-trial.sh（`q` の `run`） | `q run` に空のコミットを渡す呼び出しが無くなり、コメントの「(on any if empty)」とその分岐は使われていない。分岐とコメントを消す | 未起票 |
