@@ -4,25 +4,33 @@ name: Release
 # attaches it to a published GitHub Release. WordPress.org gets the version
 # only from deploy-wporg.yml, which is run by hand afterwards.
 #
-# The checkout does not leave the write token in .git/config, where the
-# steps that run third-party code (npm ci's install scripts, the build)
-# could read it, and no run step is given the token. The release action
-# takes it as its own token input (default github.token) and creates the
-# release through the API, so it needs no git credentials. This closes the
-# .git/config route only: code run by an earlier step can still tamper with
-# the later steps of the same job, so a real boundary needs separate jobs.
+# Two jobs, so that the code of the dependencies and the write token never
+# share a runner:
+# - build runs the third-party code (npm ci's install scripts, the build)
+#   with a read-only token, and hands the ZIP on as an artifact (the free
+#   plugin's ZIP is public anyway).
+# - release has the write token and runs none of that code: no checkout, no
+#   setup-node (so no npm cache is restored), only download-artifact and the
+#   runner's gh. It checks the ZIP against the SHA-256 build printed, then
+#   creates the release.
+# This keeps the write token away from the dependencies. It does not make
+# the ZIP itself trustworthy: whatever the build job made is what gets
+# published.
 on:
   push:
     tags:
       - 'v*'
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  release:
-    name: Build & Release
+  build:
+    name: Build ZIP
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,11 +46,58 @@ jobs:
       - run: npm run build
 
       - name: Create ZIP
+        id: zip
         working-directory: plugins/saai-knowledge
-        run: npx wp-scripts plugin-zip
+        run: |
+          npx wp-scripts plugin-zip
+          sha256="$(sha256sum saai-knowledge.zip | cut -d ' ' -f 1)"
+          echo "saai-knowledge.zip SHA-256: $sha256"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      # Kept only long enough to re-run a failed release job on the same
+      # ZIP; the release is the copy that stays.
+      - uses: actions/upload-artifact@v7
         with:
-          files: plugins/saai-knowledge/*.zip
-          generate_release_notes: true
+          name: saai-knowledge-zip
+          path: plugins/saai-knowledge/saai-knowledge.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # An artifact of the same run needs no github-token.
+      - uses: actions/download-artifact@v8
+        with:
+          name: saai-knowledge-zip
+          path: dist
+
+      - name: Check the ZIP is the one build made
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          actual="$(sha256sum dist/saai-knowledge.zip | cut -d ' ' -f 1)"
+          echo "saai-knowledge.zip SHA-256: $actual"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::dist/saai-knowledge.zip's SHA-256 is $actual, the build job printed '$EXPECTED'."
+            exit 1
+          fi
+
+      # With an asset, gh creates a draft, uploads, then publishes, and
+      # deletes the draft if the upload or the publish fails. It refuses a
+      # tag that already has a published release. No --latest: the API makes
+      # a newly published release the Latest.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/saai-knowledge.zip \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes
