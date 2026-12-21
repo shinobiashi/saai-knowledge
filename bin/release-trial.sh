@@ -270,6 +270,11 @@ cmd_plan() {
 	if ! git fetch -q origin main 2>/dev/null; then
 		warn "git fetch origin main failed: the workflow comparison below may be stale"
 	fi
+	# A woo-v<x.y.z> tag on a commit main has is the add-on's release, and
+	# clean refuses it (a branch with no commits of its own, or one merged).
+	if [ "$kind" = woo ] && git merge-base --is-ancestor HEAD refs/remotes/origin/main 2>/dev/null; then
+		fail "HEAD $(short "$head") is on origin/main: a ${tags[0]} tag there is the add-on's release, which clean refuses; tag a commit of the pull request's own"
+	fi
 	# shellcheck disable=SC2086 # $files is a list of paths without spaces
 	git diff --quiet refs/remotes/origin/main HEAD -- $files 2>/dev/null
 	case $? in
@@ -503,10 +508,12 @@ cmd_clean() {
 	n="$(count_lines "$rels")"
 
 	# An add-on trial tag has a release tag's name: refuse it when its commit
-	# is on main, and when that cannot be told.
+	# is on main, and when that cannot be told. A release with no tag on
+	# origin is refused even when a local tag is left: the local tag does not
+	# show which commit the release on GitHub was made from.
 	if [ "$KIND" = woo ]; then
-		if [ -z "$rc" ] && [ -z "$lc" ] && [ "$n" -gt 0 ]; then
-			die "refusing $tag: a release is left but no tag, so its commit cannot be checked against main; look at it by hand"
+		if [ -z "$rc" ] && [ "$n" -gt 0 ]; then
+			die "refusing $tag: a release is left but no tag on origin, so its commit cannot be checked against main; look at it by hand"
 		fi
 		for c in $(printf '%s\n%s\n' "$rc" "$lc" | sort -u); do
 			on_main "$c"

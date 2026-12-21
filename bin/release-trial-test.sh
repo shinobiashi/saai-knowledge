@@ -378,6 +378,13 @@ t "clean refuses a woo draft with no tag" 2 clean "$WT"
 has "no tag"
 
 reset
+local_tag "$WT" "$BRC"
+set_releases "$(release 209 "$WT" true false)"
+t "clean refuses a woo draft whose tag is only in this clone" 2 clean "$WT"
+has "no tag on origin"
+hasnt "gh release delete"
+
+reset
 remote_tag "$WT" "$BRC"
 touch "$FX/compare-fail"
 t "clean refuses a woo tag it cannot check against main" 2 clean "$WT"
@@ -496,6 +503,15 @@ reset
 remote_tag "$WT" "$MAINC" annotated
 t "plan woo: the release tag exists" 1 plan woo 9
 has "it is the add-on's release tag"
+
+reset
+g switch -q -c issue-9-merged "$MAINC"
+g push -q -u origin issue-9-merged
+t "plan woo: HEAD is on main" 1 plan woo 9
+has "HEAD ${MAINC:0:7} is on origin/main"
+hasnt "git tag $WT"
+t "plan free: HEAD on main is fine for a v0.0.0 tag" 0 plan free 9
+hasnt "is on origin/main"
 
 reset
 touch "$FX/releases-fail"
