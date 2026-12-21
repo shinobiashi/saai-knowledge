@@ -5,10 +5,10 @@
 - タスク: Issue #115（無料版 1.0.6）— `release.yml` を、ZIP を作る `build`（`contents: read`）と Release を作る `release`（`contents: write`）のジョブに分ける（backlog R1-X1（issue-108））。`softprops/action-gh-release@v2` は `gh release create` に置き換える（R1-X2（issue-108））
 - 開始: 2026-12-21
 - PR: #123 https://github.com/shinobiashi/saai-knowledge/pull/123
-- 現在のステップ: 完了（最終報告済み。マージは人間）
+- 現在のステップ: 6（G2 の依頼。Copilot のみ）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しのタグを走らせる（`release-trial.sh plan` が push 済みを求めるため）
-- Copilot: 依頼 1 回 / 収束（G1 で新規指摘なし。スレッド 0、本文 2 本とも No open issues）
+- Copilot: 依頼 1 回 / 未収束（G1 の後の自動レビューで本文の指摘 1 件〔G1-1、Low、保留〕）
 - Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
@@ -27,3 +27,4 @@
 | 2026-12-21 19:47 | 6-7 | G1: CI green（80f915a。PHP Quality 50782030240・JS Quality 50782030090）の後に両 bot へ依頼（Copilot は pending reviewer で登録確認、Codex は @codex review）。Copilot はスレッド 0、本文 2 本（10:39・10:45）とも「Approval recommended / No open issues」。Codex は「Didn't find any major issues」。両 bot 収束で修正なし |
 | 2026-12-21 19:53 | 7 | G1 の記録（743dc40）を push、ラウンドのサマリをコメント（未解決 0） |
 | 2026-12-21 19:55 | 8 | 最終報告（final-report.md） |
+| 2026-12-21 20:05 | 7 | 最後のコミット 4b457fa の CI green。Copilot が 743dc40・4b457fa に依頼なしでレビュー: 4b457fa は Approval recommended、743dc40 の本文に 1 件（G1-1: 公開の直後にランナーが止まると公開済みの Release が残り、やり直しが落ちる）→ Low で保留（backlog）。指摘を保留にした bot は未収束なので、Copilot に G2 を依頼する |
