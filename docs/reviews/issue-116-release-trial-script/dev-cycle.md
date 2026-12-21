@@ -5,9 +5,9 @@
 - タスク: Issue #116（1.0.6）— リリースのワークフローを試すタグの確認と片付けを `bin/release-trial.sh` にまとめる
 - 開始: 2026-12-21
 - PR: #122 https://github.com/shinobiashi/saai-knowledge/pull/122
-- 現在のステップ: 6（G2 の依頼）
+- 現在のステップ: 6（G3 の依頼）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 1 回 / 未収束
+- Copilot: 依頼 2 回 / 未収束
 - Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
@@ -23,3 +23,4 @@
 | 2026-12-21 16:24 | 5 | CI red（run 50750243044）: PHPUnit の 6 ジョブが「Install WordPress test suite」で、`develop.svn.wordpress.org` の 504 Gateway Time-out により落ちた（PHPCS・PHPStan は green）。この PR は PHP に触れず、手元からも SVN がタイムアウトする。依頼は出ていない（`--wait-ci` が exit 3）。SVN が戻るのを待って `gh run rerun --failed` し、G1 をやり直す |
 | 2026-12-21 16:47 | 5 | SVN が戻ったので `gh run rerun 50750243044 --failed`。CI green |
 | 2026-12-21 17:00 | 6・7 | G1: Codex は指摘なし（収束）。Copilot はスレッド 1 件 + 本文 2 本（PR 作成時の自動レビューと依頼への応答。本文は backlog の R1-L2・R1-L5・R1-L9 と同じ内容）。G1-1（build-packaging.md の手順 3）・G1-2（ローカルのタグだけを根拠に有料版の Release を消しうる）・G1-3（`plan woo` が main 上の HEAD にタグのコマンドを出す）を 3b7731b で修正、G1-4（権限の無いトークンでは draft が見えない）は保留。テスト 70 件 pass、追加のガードの変異 2 件は CAUGHT。push T=2026-12-21T08:04:26Z、返信・Resolve・まとめを投稿 |
+| 2026-12-21 17:28 | 6・7 | G2（Copilot のみ）: スレッドなし、本文 2 本に 1 行ずつの指摘。G2-1（`check` のタグが表示のコマンドに確かめずに入る。Low だが 1 行で直る）・G2-2（`plan woo` が origin/main の取得失敗と merge-base のエラーで素通り）を 1cff372 で修正。テスト 75 件 pass、変異 4 件 CAUGHT。push T=2026-12-21T08:26:18Z、まとめを投稿 |
