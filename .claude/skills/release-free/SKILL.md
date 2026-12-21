@@ -143,12 +143,17 @@ main が最後のタグより先に進んでいれば `prep`）。
 失敗したとき:
 
 - `release.yml` が落ちた: SVN へのデプロイはまだ無い。どちらのジョブで落ちたかを `gh run view <id>` で見る
-  - `Build ZIP`（`npm ci`・ビルド）: Release はまだ作られていない。直す修正が main に要るなら、修正のマージ後に
-    タグを打ち直す（リモートのタグの削除は確認を取ってから）
+  - `Build ZIP`（`npm ci`・ビルド）: Release はまだ作られていない。npm のレジストリやネットワークの一時的な失敗なら
+    `gh run rerun <id> --failed`。直す修正が main に要るなら、リモートとローカルのタグを消し（確認を取ってから。
+    `git push origin :refs/tags/v<x.y.z>` と `git tag -d v<x.y.z>`）、修正のマージ後にタグを打ち直す
   - `Create GitHub Release`（ZIP の照合・`gh release create`）: gh は添付か公開に失敗すると自分の draft を消すが、
-    ランナーが途中で止まると残りうるので `gh release list` で確かめる（draft の削除は確認を取ってから。
-    `gh release delete v<x.y.z> --yes` はタグを残す）。API・ネットワークの一時的な失敗なら、`gh run rerun <id> --failed` で
-    release ジョブだけをやり直す（`Build ZIP` の ZIP をそのまま使う。artifact は 7 日で消える）
+    ランナーが途中で止まると残りうる。**やり直す前に** `gh release list` で確かめ、draft が残っていれば id を指定して消す
+    （確認を取ってから。`gh api 'repos/{owner}/{repo}/releases' --jq '.[] | select(.tag_name == "v<x.y.z>" and .draft) | .id'`
+    で id を取り、`gh api -X DELETE 'repos/{owner}/{repo}/releases/<id>'`）。draft を残したままやり直すと同じタグに Release が
+    2 つでき、`gh release delete v<x.y.z>` はどちらを消すか決まらない（公開と draft の検索を並行に走らせ、先に返った方を使う）。
+    API・ネットワークの一時的な失敗なら、`gh run rerun <id> --failed` で release ジョブだけをやり直す（`Build ZIP` の ZIP を
+    そのまま使う。artifact は 7 日で消える）。前の attempt の artifact が取れずに落ちたら、`gh run rerun <id>` で全ジョブを
+    やり直す（ZIP は作り直しになる）。直す修正が main に要るなら、`Build ZIP` と同じくタグを打ち直す
 - `deploy-wporg.yml` が `Stable tag` の照合で落ちた: タグの時点の `readme.txt` が違う。直してタグを打ち直す
   （`check --tag` を通していれば起きない）
 - `deploy-wporg.yml` が SVN の段で落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
