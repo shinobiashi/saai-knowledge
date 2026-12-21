@@ -107,6 +107,8 @@ main が最後のタグより先に進んでいれば `prep`）。
    - `= <x.y.z> =` の Changelog を通して読む。利用者から見た変化になっているか、重複、並び順を確かめる
      （「in the same Markdown」のように前の行を受ける書き方なら、その連なりを切らない位置に足す）
    - Upgrade Notice を起草する（300 文字以内。直したことの要点と、更新後に利用者がすること）
+     要約で Changelog の条件を緩めない（1.0.5 では「two or more backticks in a row」を「a run of backticks」に縮め、
+     「directly」を落として、PR #121 の review-loop R1 で直した。言葉は Changelog から取る）
    - AskUserQuestion で文を承認してもらう（停止）
 8. **照合**: `"$R" check <x.y.z>` が `DONE` になること
 9. **PR（停止）**: 変更があれば、承認を取ってから Issue（「無料版 <x.y.z> のリリース準備」、マイルストーン `Version <x.y.z>`）→ ブランチ
