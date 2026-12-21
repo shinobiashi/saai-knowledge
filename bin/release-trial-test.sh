@@ -731,6 +731,17 @@ printf '%s  saai-knowledge-for-woocommerce.zip\n' 0000 >"$FX/asset-2062"
 t "check woo: the SHA-256 does not match" 1 check "$WT"
 has "the .sha256 says '0000'"
 
+# sha256sum comes first where there is one, as in bin/verify-woo-zip.sh.
+printf '%s  saai-knowledge-for-woocommerce.zip\n' "$WOO_SUM" >"$FX/asset-2062"
+cat >"$FAKE/sha256sum" <<'SH'
+#!/bin/bash
+echo "1111  $1"
+SH
+chmod +x "$FAKE/sha256sum"
+t "check woo: takes the SHA-256 with sha256sum where there is one" 1 check "$WT"
+has "the ZIP's SHA-256 is 1111"
+rm -f "$FAKE/sha256sum"
+
 set_releases "$(release 207 "$WT" false false "[$(asset 2071 saai-knowledge-for-woocommerce.zip)]")"
 cp "$W/woo.zip" "$FX/asset-2071"
 t "check woo: published, one asset" 1 check "$WT"

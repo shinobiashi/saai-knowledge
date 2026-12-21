@@ -450,6 +450,18 @@ check_free_release() { # <tag> <release id> <state> <prerelease|release>
 	fi
 }
 
+# A file's SHA-256, taken as bin/verify-woo-zip.sh takes it: sha256sum where
+# there is one, else shasum. Fails when there is neither.
+sha256_of() { # <file>
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{ print $1 }'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{ print $1 }'
+	else
+		return 1
+	fi
+}
+
 check_woo_release() { # <tag> <release id> <state>
 	local assets names aid name url zip_id sum_id code expected actual out caution
 	if [ "$3" = draft ]; then
@@ -474,8 +486,13 @@ check_woo_release() { # <tag> <release id> <state>
 		mkdir -p "$TMP/woo"
 		if download_asset "$zip_id" "$TMP/woo/$WOO_SLUG.zip" && download_asset "$sum_id" "$TMP/woo/$WOO_SLUG.zip.sha256"; then
 			expected="$(awk '{ print $1; exit }' "$TMP/woo/$WOO_SLUG.zip.sha256")"
-			actual="$(shasum -a 256 "$TMP/woo/$WOO_SLUG.zip" | awk '{ print $1 }')"
-			if [ -n "$expected" ] && [ "$expected" = "$actual" ]; then ok "the ZIP's SHA-256 matches the .sha256"; else fail "the ZIP's SHA-256 is $actual, the .sha256 says '$expected'"; fi
+			if ! actual="$(sha256_of "$TMP/woo/$WOO_SLUG.zip")"; then
+				fail "neither sha256sum nor shasum could take the ZIP's SHA-256"
+			elif [ -n "$expected" ] && [ "$expected" = "$actual" ]; then
+				ok "the ZIP's SHA-256 matches the .sha256"
+			else
+				fail "the ZIP's SHA-256 is $actual, the .sha256 says '$expected'"
+			fi
 			if out="$(bash bin/verify-woo-zip.sh --tag "$1" "$TMP/woo/$WOO_SLUG.zip" 2>&1)"; then
 				ok "bin/verify-woo-zip.sh --tag $1 passes on the ZIP"
 			else
