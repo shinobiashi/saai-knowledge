@@ -32,15 +32,20 @@
 | ラウンド | bot | 新規指摘 | 修正 | 保留 | 状態 |
 | --- | --- | --- | --- | --- | --- |
 | G1 | Codex | 0 | 0 | 0 | 収束 |
-| G1 | Copilot | 0（スレッド 0、本文 2 本とも No open issues） | 0 | 0 | 収束 |
+| G1 | Copilot | 1（依頼したレビューは 0 件。G1 の後に 743dc40 へ依頼なしで届いた本文に 1 件） | 0 | 1 | 未収束 |
+| G2 | Copilot | 1（スレッド。本文 2 本も同じ 1 件） | 1 | 0 | 未収束（G3 を依頼） |
 
 ### 修正した指摘
 
-なし（ゲートでの指摘なし）。
+| ID | bot | 重大度 | 内容 | コミット | スレッド |
+| --- | --- | --- | --- | --- | --- |
+| G2-1 | Copilot | Low | 最終報告が G1-1 の保留と G2 の状態を反映していない | G2 の修正コミット（G2.md に sha） | https://github.com/shinobiashi/saai-knowledge/pull/123#discussion_r5000224694 |
 
-### 修正しなかった指摘
+### 修正しなかった指摘（PR 上で未解決のまま残してある）
 
-なし。
+| ID | bot | 重大度 | 理由 | スレッド |
+| --- | --- | --- | --- | --- |
+| G1-1 | Copilot | Low | 公開の直後にランナーが止まると公開済みの Release が残り、やり直しは gh が断るので落ちる。Release と ZIP は揃っていて壊れるものは無く、ship の手順 5 で気づける。backlog G1-1（issue-115） | レビュー本文 https://github.com/shinobiashi/saai-knowledge/pull/123#pullrequestreview-6438898284 |
 
 ## 品質ゲート
 
