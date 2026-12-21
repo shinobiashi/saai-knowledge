@@ -17,9 +17,9 @@ name: Deploy to WordPress.org
 #   plugin's ZIP is public anyway). It restores no npm cache, so the ZIP is
 #   built only from the registry's packages.
 # - deploy has the credentials and runs none of that code: no setup-node,
-#   no npm ci. It checks out the tag only for ASSETS_DIR, checks the ZIP
-#   against the SHA-256 build printed, and hands the extracted ZIP to the
-#   deploy action.
+#   no npm ci. It checks out the tag only for ASSETS_DIR (and checks it is
+#   the commit build used), checks the ZIP against the SHA-256 build
+#   printed, and hands the extracted ZIP to the deploy action.
 # This keeps the credentials away from the dependencies, so they cannot be
 # taken or used to publish any version at any time. It does not make the
 # ZIP itself trustworthy: whatever the build job made is what gets deployed.
@@ -39,6 +39,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      commit: ${{ steps.tag.outputs.commit }}
       sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
@@ -46,8 +47,11 @@ jobs:
           ref: v${{ github.event.inputs.version }}
           persist-credentials: false
 
-      # Before npm ci, so no dependency's code can change the result.
+      # Before npm ci, so no dependency's code can change the result. The
+      # commit goes to deploy, which checks its own checkout of the tag
+      # against it (a tag moved before a re-run of deploy only).
       - name: Verify version matches readme.txt Stable tag
+        id: tag
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
@@ -56,6 +60,9 @@ jobs:
             echo "::error::Input version ($INPUT_VERSION) does not match plugins/saai-knowledge/readme.txt's Stable tag ($STABLE_TAG) at tag v$INPUT_VERSION. Fix readme.txt and re-tag before deploying."
             exit 1
           fi
+          commit="$(git rev-parse HEAD)"
+          echo "v$INPUT_VERSION is $commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       # No npm cache. The cache is saved by other workflows' runs, and this
       # ZIP is what WordPress.org hands to every site that updates. No
@@ -100,6 +107,20 @@ jobs:
         with:
           ref: v${{ github.event.inputs.version }}
           persist-credentials: false
+
+      # The ZIP and the assets must come from the same commit. A re-run of
+      # this job alone after the tag was moved would mix them.
+      - name: Check the tag is the commit build used
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          EXPECTED: ${{ needs.build.outputs.commit }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          echo "v$INPUT_VERSION is $actual"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::v$INPUT_VERSION is $actual, the build job built '$EXPECTED'. Re-run all jobs."
+            exit 1
+          fi
 
       # An artifact of the same run needs no github-token. Kept outside the
       # workspace, which checkout owns.

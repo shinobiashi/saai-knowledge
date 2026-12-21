@@ -162,7 +162,9 @@ main が最後のタグより先に進んでいれば `prep`）。
 - `deploy-wporg.yml` の `SVN Deploy` が落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
   `gh run rerun <id> --failed`（`Build ZIP` の ZIP をそのまま使い、同じタグをもう一度デプロイする。SVN に `tags/<x.y.z>` が
   できていれば `already published` で終わる）。artifact は 7 日で消えるので、取れずに落ちたら `gh run rerun <id>` で全ジョブを
-  やり直す（ZIP は作り直しになる）。ZIP の照合・展開の後の確認で落ちたなら、SVN にはまだ何も送っていない
+  やり直す（ZIP は作り直しになる）。タグのコミットの照合・ZIP の照合・展開の後の確認で落ちたなら、SVN にはまだ何も送っていない。
+  `--failed` は同じ ZIP・同じ `Build ZIP` の結果を使うので、同じ所でまた落ちる。原因（タグを付け替えた・artifact が壊れた）を
+  確かめてから、`gh run rerun <id>`（全ジョブ）か `gh workflow run` で実行し直す
 
 ### `verify <x.y.z>` — 公開後の確認だけ
 
