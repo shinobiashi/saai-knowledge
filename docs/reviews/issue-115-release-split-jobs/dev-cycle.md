@@ -5,7 +5,7 @@
 - タスク: Issue #115（無料版 1.0.6）— `release.yml` を、ZIP を作る `build`（`contents: read`）と Release を作る `release`（`contents: write`）のジョブに分ける（backlog R1-X1（issue-108））。`softprops/action-gh-release@v2` は `gh release create` に置き換える（R1-X2（issue-108））
 - 開始: 2026-12-21
 - PR: 未作成
-- 現在のステップ: 3（review-loop）
+- 現在のステップ: 4（push と PR 作成）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しのタグを走らせる（`release-trial.sh plan` が push 済みを求めるため）
 - Copilot: 依頼 0 回
@@ -20,3 +20,5 @@
 | 2026-12-21 18:47 | 2 | 実装コミット 2 件（c4b14c7 `release.yml` の分割、dd3e986 build-packaging.md・release-free の SKILL.md・状態ファイル）。`actionlint` ok、`composer verify` green（PHPCS / PHPStan / PHPUnit 670 件）。初回 push（PR なし、HEAD dd3e986、T=2026-12-21T09:48:50Z）。Obsidian の release-free のノートを更新 |
 | 2026-12-21 18:50 | 2 | 試しのタグ（ユーザー承認）: `release-trial.sh plan free 115` OK → `v0.0.0-issue115` を dd3e986 に push → run 50773886159 green（https://github.com/shinobiashi/saai-knowledge/actions/runs/50773886159）。`check` DONE。個別の確認: `GITHUB_TOKEN Permissions` は Build ZIP が `Contents: read`、Create GitHub Release が `Contents: write`。release ジョブの手順は download-artifact・照合・`gh release create` だけ（npm・setup-node なし）。SHA-256 は build のログ = release ジョブの照合 = Release の添付 = artifact（`0c318dd6…c6e8`）。Release はタイトル = タグ、generated notes、公開、prerelease でない、作成者 github-actions[bot]、231,480 バイトで v1.0.5 と同じ形、一時的に Latest。ジョブの annotation なし（Node 20 の警告なし。download-artifact のログに Node の `DEP0005 Buffer()` の DeprecationWarning が 1 行） |
 | 2026-12-21 19:05 | 2 | 片付け（ユーザー承認）: `gh release delete v0.0.0-issue115 --yes --cleanup-tag` → `clean` DONE（Latest は v1.0.5 に戻った）。`release-trial.sh` は plan → check → clean まで食い違いなし。backlog R1-X1・R1-X2（issue-108）を解消、R1-X1（issue-113）に `release.yml` の分を追記、G3-3（issue-116）を無料版確認済みに |
+| 2026-12-21 19:35 | 3 | review-loop R1: APPROVE（Critical / High / Medium なし。自己レビュー + 独立レビュー）。Low 4 件（R1-1 残った draft を `gh release delete <タグ>` で消すと本番を消しうる、R1-2 rerun で artifact が取れないときの手、R1-3 build で落ちたときのタグの消し方、R1-4 build の npm キャッシュが ZIP の中身に届く経路）はこの差分の記述なので修正（c20a627）。範囲外 2 件・キャッシュを外すかの判断 1 件は backlog（R1-X1・R1-X2・R1-L1（issue-115））。ワークフローは変わらないので試しはやり直さない |
+| 2026-12-21 19:50 | 3 | review-loop R2: **APPROVE**（R1 の 4 件すべて解消、新規 Critical / High なし）。新規 Low 2 件（R2-1 draft の id を取るコマンドに `--paginate`、R2-2 R1.md の記録）を修正（b6a0978・2321528）。ループ終了。Obsidian の release-free のノートに R1・R2 の修正を反映 |
