@@ -131,8 +131,8 @@ main が最後のタグより先に進んでいれば `prep`）。
    git push origin v<x.y.z>
    ```
 
-5. **GitHub Release**: `gh run list --workflow release.yml --limit 1` で run を見つけて `gh run watch <id> --exit-status`。
-   `gh release view v<x.y.z>` で `saai-knowledge.zip` が付いたことを確かめる
+5. **GitHub Release**: `gh run list --workflow release.yml --limit 1` で run を見つけて `gh run watch <id> --exit-status`
+   （`Build ZIP` → `Create GitHub Release` の 2 ジョブ）。`gh release view v<x.y.z>` で `saai-knowledge.zip` が付いたことを確かめる
 6. **デプロイ**: `gh workflow run deploy-wporg.yml -f version=<x.y.z>`。`gh run list --workflow deploy-wporg.yml --limit 1`
    で run を見つけて背景で待ち、`gh run view <id> --log | grep -E 'Committed revision'` で SVN のリビジョンを控える
 7. **公開の確認**: `"$R" verify <x.y.z>`。plugins API とダウンロードの `WARN` は、WordPress.org 側の反映待ち
@@ -142,10 +142,13 @@ main が最後のタグより先に進んでいれば `prep`）。
 
 失敗したとき:
 
-- `release.yml` が落ちた: 公開の Release も SVN へのデプロイもまだ無い。ただし Release は draft で作ってから
-  公開されるので、途中で落ちると draft が残りうる。`gh release list` で確かめる。直す修正が main に要るなら、
-  修正のマージ後にタグを打ち直す（リモートのタグと、残った draft の削除は確認を取ってから。draft があれば
-  `gh release delete v<x.y.z> --yes --cleanup-tag` でタグごと消える）
+- `release.yml` が落ちた: SVN へのデプロイはまだ無い。どちらのジョブで落ちたかを `gh run view <id>` で見る
+  - `Build ZIP`（`npm ci`・ビルド）: Release はまだ作られていない。直す修正が main に要るなら、修正のマージ後に
+    タグを打ち直す（リモートのタグの削除は確認を取ってから）
+  - `Create GitHub Release`（ZIP の照合・`gh release create`）: gh は添付か公開に失敗すると自分の draft を消すが、
+    ランナーが途中で止まると残りうるので `gh release list` で確かめる（draft の削除は確認を取ってから。
+    `gh release delete v<x.y.z> --yes` はタグを残す）。API・ネットワークの一時的な失敗なら、`gh run rerun <id> --failed` で
+    release ジョブだけをやり直す（`Build ZIP` の ZIP をそのまま使う。artifact は 7 日で消える）
 - `deploy-wporg.yml` が `Stable tag` の照合で落ちた: タグの時点の `readme.txt` が違う。直してタグを打ち直す
   （`check --tag` を通していれば起きない）
 - `deploy-wporg.yml` が SVN の段で落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
