@@ -5,11 +5,11 @@
 - タスク: Issue #115（無料版 1.0.6）— `release.yml` を、ZIP を作る `build`（`contents: read`）と Release を作る `release`（`contents: write`）のジョブに分ける（backlog R1-X1（issue-108））。`softprops/action-gh-release@v2` は `gh release create` に置き換える（R1-X2（issue-108））
 - 開始: 2026-12-21
 - PR: #123 https://github.com/shinobiashi/saai-knowledge/pull/123
-- 現在のステップ: 6（G1 の依頼）
+- 現在のステップ: 8（最終報告）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しのタグを走らせる（`release-trial.sh plan` が push 済みを求めるため）
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- Copilot: 依頼 1 回 / 収束（G1 で新規指摘なし。スレッド 0、本文 2 本とも No open issues）
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
 
@@ -23,3 +23,5 @@
 | 2026-12-21 19:35 | 3 | review-loop R1: APPROVE（Critical / High / Medium なし。自己レビュー + 独立レビュー）。Low 4 件（R1-1 残った draft を `gh release delete <タグ>` で消すと本番を消しうる、R1-2 rerun で artifact が取れないときの手、R1-3 build で落ちたときのタグの消し方、R1-4 build の npm キャッシュが ZIP の中身に届く経路）はこの差分の記述なので修正（c20a627）。範囲外 2 件・キャッシュを外すかの判断 1 件は backlog（R1-X1・R1-X2・R1-L1（issue-115））。ワークフローは変わらないので試しはやり直さない |
 | 2026-12-21 19:50 | 3 | review-loop R2: **APPROVE**（R1 の 4 件すべて解消、新規 Critical / High なし）。新規 Low 2 件（R2-1 draft の id を取るコマンドに `--paginate`、R2-2 R1.md の記録）を修正（b6a0978・2321528）。ループ終了。Obsidian の release-free のノートに R1・R2 の修正を反映 |
 | 2026-12-21 19:37 | 4 | push（HEAD 91f1607、T=2026-12-21T10:36:48Z）、PR #123 作成（マイルストーン Version 1.0.6、`Closes #115`）。状態ファイルの PR 欄を記録用のコミットで更新 |
+| 2026-12-21 19:38 | 5-6 | 記録の push（HEAD 80f915a、T=2026-12-21T10:37:26Z）。初回 push の T（10:36:48Z）で `gate-threads.sh status` → 未解決 0・Copilot の本文 0。`request-gate-review.sh 123 --since 10:37:26Z --request-codex --wait-ci` で G1 を依頼（CI の green を待ってから） |
+| 2026-12-21 19:47 | 6-7 | G1: CI green（80f915a。PHP Quality 50782030240・JS Quality 50782030090）の後に両 bot へ依頼（Copilot は pending reviewer で登録確認、Codex は @codex review）。Copilot はスレッド 0、本文 2 本（10:39・10:45）とも「Approval recommended / No open issues」。Codex は「Didn't find any major issues」。両 bot 収束で修正なし |
