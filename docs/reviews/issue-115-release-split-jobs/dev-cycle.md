@@ -5,7 +5,7 @@
 - タスク: Issue #115（無料版 1.0.6）— `release.yml` を、ZIP を作る `build`（`contents: read`）と Release を作る `release`（`contents: write`）のジョブに分ける（backlog R1-X1（issue-108））。`softprops/action-gh-release@v2` は `gh release create` に置き換える（R1-X2（issue-108））
 - 開始: 2026-12-21
 - PR: #123 https://github.com/shinobiashi/saai-knowledge/pull/123
-- 現在のステップ: 8（最終報告）
+- 現在のステップ: 完了（最終報告済み。マージは人間）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しのタグを走らせる（`release-trial.sh plan` が push 済みを求めるため）
 - Copilot: 依頼 1 回 / 収束（G1 で新規指摘なし。スレッド 0、本文 2 本とも No open issues）
@@ -25,3 +25,5 @@
 | 2026-12-21 19:37 | 4 | push（HEAD 91f1607、T=2026-12-21T10:36:48Z）、PR #123 作成（マイルストーン Version 1.0.6、`Closes #115`）。状態ファイルの PR 欄を記録用のコミットで更新 |
 | 2026-12-21 19:38 | 5-6 | 記録の push（HEAD 80f915a、T=2026-12-21T10:37:26Z）。初回 push の T（10:36:48Z）で `gate-threads.sh status` → 未解決 0・Copilot の本文 0。`request-gate-review.sh 123 --since 10:37:26Z --request-codex --wait-ci` で G1 を依頼（CI の green を待ってから） |
 | 2026-12-21 19:47 | 6-7 | G1: CI green（80f915a。PHP Quality 50782030240・JS Quality 50782030090）の後に両 bot へ依頼（Copilot は pending reviewer で登録確認、Codex は @codex review）。Copilot はスレッド 0、本文 2 本（10:39・10:45）とも「Approval recommended / No open issues」。Codex は「Didn't find any major issues」。両 bot 収束で修正なし |
+| 2026-12-21 19:53 | 7 | G1 の記録（743dc40）を push、ラウンドのサマリをコメント（未解決 0） |
+| 2026-12-21 19:55 | 8 | 最終報告（final-report.md） |
