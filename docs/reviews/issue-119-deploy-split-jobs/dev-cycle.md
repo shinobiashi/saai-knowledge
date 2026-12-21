@@ -4,8 +4,8 @@
 - 記録: docs/reviews/issue-119-deploy-split-jobs/
 - タスク: Issue #119（無料版 1.0.6）— `deploy-wporg.yml` を、ZIP を作る `build`（資格情報なし）と SVN へデプロイする `deploy`（setup-node・`npm ci` なし）のジョブに分ける（backlog Plan-X1（issue-113））
 - 開始: 2026-12-21
-- PR: 未作成
-- 現在のステップ: 4（push と PR 作成）
+- PR: #125 https://github.com/shinobiashi/saai-knowledge/pull/125
+- 現在のステップ: 5-6（CI 待ちと G1 の依頼）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しの実行をする（#115 と同じ）。試しの実行は auto-commit の範囲外で、実行のたびに承認を取る
 - Copilot: 依頼 0 回
@@ -23,3 +23,4 @@
 | 2026-12-21 23:45 | 3 | review-loop R1: **APPROVE**（Critical / High なし。自己レビュー + 独立レビュー）。R1-1（Medium、最後のワークフローが試しを通っていない）は試しのやり直しで解消する。Low のうちこの差分の R1-2（build-packaging.md の `devEngines` の誤り）・R1-3（2 つのジョブが別々にタグを解決する。タグを付け替えてから `SVN Deploy` だけやり直すと ZIP と素材のコミットがずれる → `Build ZIP` が checkout したコミットを出し、`SVN Deploy` が照合）・R1-4（SKILL.md の照合で落ちたときの次の手）を修正（75f324f）。R1-L1（#124 の本文が分割前のまま）・R1-L2（展開した木の symlink・`.svn` を拒まない）・R1-X1（10up が資格情報のある手順で svn を apt で入れる）・R1-X2（`concurrency:` なし）は backlog。`actionlint` ok、`composer verify` green。75f324f を push（T=2026-12-21T14:42:29Z）。Obsidian の release-free のノートに R1 の修正を反映 |
 | 2026-12-22 06:15 | 3 | 試しの実行 2 回目（ユーザー承認。承認まで 6 時間あいたので、直前に branch・origin の HEAD 75f324f・SVN の `tags/1.0.5/` 200・r3881237・`v1.0.5` = 70b4f1b を確かめ直した）: run 50900404491 green（https://github.com/shinobiashi/saai-knowledge/actions/runs/50900404491、75f324f）。`GITHUB_TOKEN Permissions` は両ジョブとも `Contents: read` / `Metadata: read`、「Removing auth」も両ジョブ。`Build ZIP`（1 分 30 秒）の setup-node の `with:` は `package-manager-cache: false`、npm のキャッシュの復元・保存なし。タグのコミットは両ジョブとも `70b4f1b1…`（`Check the tag is the commit build used` が通った）。SHA-256 は build = deploy の照合（`89727501…984d`）。展開の後の確認は `Stable tag 1.0.5`。`SVN Deploy`（12 秒）に setup-node・`npm ci` なし。`already published` で終了、`Committed revision` なし、SVN の last-changed-revision は r3881237 のまま。annotation なし |
 | 2026-12-22 06:24 | 3 | review-loop R2: **APPROVE**（R1-1〜R1-4 すべて解消、新規指摘なし。自己レビュー + 独立レビュー）。ループ終了 |
+| 2026-12-22 06:25 | 4 | push（HEAD 75a44d5、T=2026-12-21T21:25:05Z）、PR #125 作成（マイルストーン Version 1.0.6、`Closes #119`）。状態ファイルの PR 欄を記録用のコミットで更新 |
