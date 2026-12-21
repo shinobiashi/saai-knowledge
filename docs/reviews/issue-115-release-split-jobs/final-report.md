@@ -33,7 +33,8 @@
 | --- | --- | --- | --- | --- | --- |
 | G1 | Codex | 0 | 0 | 0 | 収束 |
 | G1 | Copilot | 1（依頼したレビューは 0 件。G1 の後に 743dc40 へ依頼なしで届いた本文に 1 件） | 0 | 1 | 未収束 |
-| G2 | Copilot | 1（スレッド。本文 2 本も同じ 1 件） | 1 | 0 | 未収束（G3 を依頼） |
+| G2 | Copilot | 1（スレッド。本文 2 本も同じ 1 件） | 1 | 0 | 未収束 |
+| G3 | Copilot | 2（本文だけ。スレッド 0） | 0 | 2 | 上限（3 回目。再依頼しない） |
 
 ### 修正した指摘
 
@@ -46,16 +47,20 @@
 | ID | bot | 重大度 | 理由 | スレッド |
 | --- | --- | --- | --- | --- |
 | G1-1 | Copilot | Low | 公開の直後にランナーが止まると公開済みの Release が残り、やり直しは gh が断るので落ちる。Release と ZIP は揃っていて壊れるものは無く、ship の手順 5 で気づける。backlog G1-1（issue-115） | レビュー本文 https://github.com/shinobiashi/saai-knowledge/pull/123#pullrequestreview-6438898284 |
+| G3-1 | Copilot | Low | 書き込みのジョブの `actions/download-artifact@v8` を SHA で固定していない。既出（backlog R1-X2（issue-115））。GitHub 自身のアクションで、置き換えた softprops（第三者・可変のタグ）より狭い。固定するかはリポジトリ全体で決める | レビュー本文 https://github.com/shinobiashi/saai-knowledge/pull/123#pullrequestreview-6439220566 |
+| G3-2 | Copilot | — | 「G3 が依頼中・G1-1 が未確認」というゲートの状態についての本文で、コードへの指摘ではない。G3 の記録で依頼中は終わり、G1-1 は G1.md に理由がある | レビュー本文 https://github.com/shinobiashi/saai-knowledge/pull/123#pullrequestreview-6439303379 |
 
 ## 品質ゲート
 
-- CI: 80f915a で PHP Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/50782030240・JS Quality https://github.com/shinobiashi/saai-knowledge/actions/runs/50782030090 ともに green（PR の CI は `release.yml` を動かさない）
+- CI: 各ゲートの依頼の前（80f915a・a0c6246・54ed5ad）に PHP Quality・JS Quality とも green。最後の記録のコミットも `--ci-only` で green を確かめる（PR の CI は `release.yml` を動かさない）
 - `release.yml` の実走: 試しのタグ `v0.0.0-issue115`（dd3e986。以後 `.github/` は不変）→ run 50773886159 green。Build ZIP は `Contents: read`、Create GitHub Release は `Contents: write` で、release ジョブの手順は download-artifact・照合・`gh release create` だけ。SHA-256 は build のログ・release の照合・Release の添付・artifact で一致。Release は v1.0.5 と同じ形（タイトル = タグ、generated notes、公開、作成者 github-actions[bot]）。annotation なし。Release とタグは削除済みで、`bin/release-trial.sh clean` が DONE（Latest は v1.0.5 に戻った）
 - 品質チェック: `actionlint` ok、`composer verify` green（PHPUnit 670 件）。PHP・JS のコードは変わらない
 - 見た目: 対象外
 
 ## 次にできること（人間の判断）
 
+- 書き込みのジョブの `actions/download-artifact@v8` を SHA で固定するか（G3-1 = backlog R1-X2（issue-115）。リポジトリの `actions/*` は全部タグなので、するなら全体で）
+- 保留の G1-1（公開の直後にランナーが止まったときの SKILL.md の 1 行）を直すなら `/dev-cycle fix G1-1`
 - backlog の issue-115 の行: R1-L1（`build` の `cache: 'npm'` を外すか。#119 の `deploy-wporg.yml` の分割で一緒に判断）、R1-X1（タグのコミットが main に無くても公開の Release を作る）、R1-X2（書き込みのジョブの `actions/download-artifact@v8` の可変タグ）
 - `release-woo.yml` の同じ経路（書き込みのトークンと依存パッケージのコードが同じジョブ）は未起票（R1-X1（issue-108）の woo 側。有料版の ZIP は artifact に置けない）
 - マージ（GitHub 上で人間が行う）→ マージ後は `/post-merge`。1.0.6 の本番のタグの run でも、2 ジョブで ZIP が付くことを `release-free` の `ship` で確かめる
