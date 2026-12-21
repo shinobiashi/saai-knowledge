@@ -148,7 +148,7 @@ main が最後のタグより先に進んでいれば `prep`）。
     `git push origin :refs/tags/v<x.y.z>` と `git tag -d v<x.y.z>`）、修正のマージ後にタグを打ち直す
   - `Create GitHub Release`（ZIP の照合・`gh release create`）: gh は添付か公開に失敗すると自分の draft を消すが、
     ランナーが途中で止まると残りうる。**やり直す前に** `gh release list` で確かめ、draft が残っていれば id を指定して消す
-    （確認を取ってから。`gh api 'repos/{owner}/{repo}/releases' --jq '.[] | select(.tag_name == "v<x.y.z>" and .draft) | .id'`
+    （確認を取ってから。`gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[] | select(.tag_name == "v<x.y.z>" and .draft) | .id'`
     で id を取り、`gh api -X DELETE 'repos/{owner}/{repo}/releases/<id>'`）。draft を残したままやり直すと同じタグに Release が
     2 つでき、`gh release delete v<x.y.z>` はどちらを消すか決まらない（公開と draft の検索を並行に走らせ、先に返った方を使う）。
     API・ネットワークの一時的な失敗なら、`gh run rerun <id> --failed` で release ジョブだけをやり直す（`Build ZIP` の ZIP を
