@@ -5,7 +5,7 @@
 - タスク: Issue #119（無料版 1.0.6）— `deploy-wporg.yml` を、ZIP を作る `build`（資格情報なし）と SVN へデプロイする `deploy`（setup-node・`npm ci` なし）のジョブに分ける（backlog Plan-X1（issue-113））
 - 開始: 2026-12-21
 - PR: #125 https://github.com/shinobiashi/saai-knowledge/pull/125
-- 現在のステップ: 8（最終報告）
+- 現在のステップ: 完了（最終報告済み。マージは人間）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しの実行をする（#115 と同じ）。試しの実行は auto-commit の範囲外で、実行のたびに承認を取る
 - Copilot: 依頼 1 回 / 収束（G1 でスレッド 0、本文は「No open issues」で本番の確認の依頼のみ）
@@ -26,3 +26,5 @@
 | 2026-12-22 06:25 | 4 | push（HEAD 75a44d5、T=2026-12-21T21:25:05Z）、PR #125 作成（マイルストーン Version 1.0.6、`Closes #119`）。状態ファイルの PR 欄を記録用のコミットで更新 |
 | 2026-12-22 06:26 | 5-6 | 記録の push（HEAD d78a4c0、T=2026-12-21T21:25:52Z）。初回 push の T（21:25:05Z）で `gate-threads.sh status` → 未解決 0・Copilot の本文 0。`request-gate-review.sh 125 --since 21:25:52Z --request-codex --wait-ci` で G1 を依頼（CI の green を待ってから） |
 | 2026-12-22 06:41 | 6-7 | G1: CI green（d78a4c0。PHP Quality 50902890963・JS Quality 50902890993）の後に両 bot へ依頼（Copilot は pending reviewer で登録確認、Codex は @codex review）。Copilot はスレッド 0、本文 2 本（21:31・21:35）とも「Needs a closer look / No open issues」で、理由は本番の 1.0.6 でしか確かめられない経路の人の確認だけ（PR 本文に「未確認」として記載済み）。Codex は「Didn't find any major issues」。両 bot 収束で修正なし |
+| 2026-12-22 06:43 | 7 | G1 の記録（9bd38f5）を push（T=2026-12-21T21:42:09Z）、ラウンドのサマリをコメント（未解決 0） |
+| 2026-12-22 06:47 | 8 | 9bd38f5 の CI green（PHP Quality 50905973185・JS Quality 50905973481）。Copilot は依頼なしで 75a44d5（PR 作成時、21:28）と 9bd38f5（21:44）にもレビューしたが、どちらも「Needs a closer look / No open issues」で理由は G1 と同じ。スレッド 0。最終報告（final-report.md） |
