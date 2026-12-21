@@ -7,8 +7,22 @@ name: Deploy to WordPress.org
 #   1. The plugin has been submitted and approved at
 #      https://wordpress.org/plugins/developers/add/
 #   2. SVN_USERNAME / SVN_PASSWORD secrets have been added to this repo
-#   3. The corresponding vX.Y.Z tag/release exists — the job itself checks
+#   3. The corresponding vX.Y.Z tag/release exists — the build job checks
 #      that readme.txt's Stable tag at that tag matches the version input
+#
+# Two jobs, so that the code of the dependencies and the SVN credentials
+# never share a runner:
+# - build runs the third-party code (npm ci's install scripts, the build)
+#   without the credentials, and hands the ZIP on as an artifact (the free
+#   plugin's ZIP is public anyway). It restores no npm cache, so the ZIP is
+#   built only from the registry's packages.
+# - deploy has the credentials and runs none of that code: no setup-node,
+#   no npm ci. It checks out the tag only for ASSETS_DIR, checks the ZIP
+#   against the SHA-256 build printed, and hands the extracted ZIP to the
+#   deploy action.
+# This keeps the credentials away from the dependencies, so they cannot be
+# taken or used to publish any version at any time. It does not make the
+# ZIP itself trustworthy: whatever the build job made is what gets deployed.
 on:
   workflow_dispatch:
     inputs:
@@ -16,19 +30,23 @@ on:
         description: 'Version to deploy (must match an existing vX.Y.Z tag, e.g. 1.0.0)'
         required: true
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  deploy:
-    name: SVN Deploy
+  build:
+    name: Build ZIP
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: v${{ github.event.inputs.version }}
           persist-credentials: false
 
+      # Before npm ci, so no dependency's code can change the result.
       - name: Verify version matches readme.txt Stable tag
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -39,18 +57,64 @@ jobs:
             exit 1
           fi
 
+      # No cache: 'npm'. The cache is saved by other workflows' runs, and
+      # this ZIP is what WordPress.org hands to every site that updates.
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          cache: 'npm'
 
       - run: npm ci
 
       - run: npm run build
 
       - name: Build release ZIP
+        id: zip
         working-directory: plugins/saai-knowledge
-        run: npx wp-scripts plugin-zip
+        run: |
+          npx wp-scripts plugin-zip
+          sha256="$(sha256sum saai-knowledge.zip | cut -d ' ' -f 1)"
+          echo "saai-knowledge.zip SHA-256: $sha256"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      # Kept only long enough to re-run a failed deploy job on the same ZIP.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: saai-knowledge-zip
+          path: plugins/saai-knowledge/saai-knowledge.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: SVN Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Only for ASSETS_DIR: the listing assets come from the tag in git,
+      # not through the build job.
+      - uses: actions/checkout@v5
+        with:
+          ref: v${{ github.event.inputs.version }}
+          persist-credentials: false
+
+      # An artifact of the same run needs no github-token. Kept outside the
+      # workspace, which checkout owns.
+      - uses: actions/download-artifact@v8
+        with:
+          name: saai-knowledge-zip
+          path: ${{ runner.temp }}/dist
+
+      - name: Check the ZIP is the one build made
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          actual="$(sha256sum "$RUNNER_TEMP/dist/saai-knowledge.zip" | cut -d ' ' -f 1)"
+          echo "saai-knowledge.zip SHA-256: $actual"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::saai-knowledge.zip's SHA-256 is $actual, the build job printed '$EXPECTED'."
+            exit 1
+          fi
 
       # BUILD_DIR must NOT point at the source directory directly: this
       # action copies BUILD_DIR's contents to SVN trunk as-is, without any
@@ -60,8 +124,27 @@ jobs:
       # review). Deploying the already-verified release ZIP's own contents
       # instead keeps trunk identical to what ci-js.yml's "Verify release
       # ZIP contains runtime assets" step already checked.
+      #
+      # The checks below are the only place the hand-over is looked at
+      # before a real deploy: for a version SVN already has, the action
+      # stops before it copies anything from BUILD_DIR, and on a real
+      # deploy it syncs BUILD_DIR to trunk with --delete.
       - name: Extract release ZIP for deploy
-        run: unzip -q plugins/saai-knowledge/saai-knowledge.zip -d "$RUNNER_TEMP/wporg-deploy"
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          unzip -q "$RUNNER_TEMP/dist/saai-knowledge.zip" -d "$RUNNER_TEMP/wporg-deploy"
+          dir="$RUNNER_TEMP/wporg-deploy/saai-knowledge"
+          if [ ! -f "$dir/saai-knowledge.php" ]; then
+            echo "::error::The ZIP has no saai-knowledge/saai-knowledge.php."
+            exit 1
+          fi
+          STABLE_TAG="$(grep -m1 '^Stable tag:' "$dir/readme.txt" | sed 's/^Stable tag:[[:space:]]*//')"
+          if [ "$STABLE_TAG" != "$INPUT_VERSION" ]; then
+            echo "::error::The ZIP's readme.txt has Stable tag '$STABLE_TAG', the input version is $INPUT_VERSION."
+            exit 1
+          fi
+          echo "saai-knowledge/ from the ZIP: Stable tag $STABLE_TAG"
 
       - name: WordPress Plugin Deploy
         uses: 10up/action-wordpress-plugin-deploy@stable
