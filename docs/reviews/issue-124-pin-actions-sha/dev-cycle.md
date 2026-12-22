@@ -4,8 +4,8 @@
 - 記録: docs/reviews/issue-124-pin-actions-sha/
 - タスク: Issue #124（無料版 1.0.6）— 書き込み・secrets を持つジョブのアクションを SHA で固定し、Dependabot（github-actions）で更新する（backlog R1-X2（issue-115））
 - 開始: 2026-12-22
-- PR: 未作成
-- 現在のステップ: 4（review-loop は R2 で APPROVE。push・PR 作成の前）
+- PR: #126 https://github.com/shinobiashi/saai-knowledge/pull/126
+- 現在のステップ: 5（PR 作成済み。CI 待ち → G1 の依頼）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しを行う（#115・#119 と同じ）。タグの push・削除と dispatch は auto-commit の範囲外で、1 回ごとに承認を取る
 - Copilot: 依頼 0 回
@@ -46,3 +46,4 @@
 | 2026-12-22 15:55 | 2 | 片付け（ユーザー承認）: `gh release delete v0.0.0-issue124 --yes --cleanup-tag`・`gh release delete woo-v1.0.0 --yes --cleanup-tag`・`git push origin :refs/tags/woo-v0.0.0` と `git tag -d woo-v0.0.0`。`release-trial.sh clean` は 3 つとも DONE（Release・origin のタグ・手元のタグなし、Latest は v1.0.5） |
 | 2026-12-22 16:30 | 3 | review-loop R1: **APPROVE**（Critical / High / Medium なし。自己レビュー + 独立レビュー）。Low のうちこの差分の R1-1〜R1-6 を修正（ドキュメントだけ: build-packaging.md に、固定したアクションにはアラートが出ないこと・急ぐ修正の手順・Dependabot の PR の見方〔タグの側から SHA を引く・composite の中の `uses:`・メジャー更新での版に依存する記述・CI だけの PR は試し不要・本番の woo タグの後の試し方は未定〕・同じ行のコメントを Dependabot が書き換えることの文書を足し、`dependabot.yml` の「next major version」を直し、backlog の R1-X1（issue-113）を解消・G3-3（issue-116）の有料版を確認済みに）。ワークフローのコメントの R1-L1・R1-L2（issue-124）は、試しの後なので backlog。ワークフローは aeba72f（試しの版）から変わっていない（`git diff --quiet aeba72f -- .github/workflows`）。`actionlint` ok、`dependabot.yml` VALID、markdownlint は backlog の既存 9 件だけ |
 | 2026-12-22 17:10 | 3 | review-loop R2: **APPROVE**（R1-1〜R1-6 はすべて解消。新規は Low 2 件で、どちらも R1 の修正で入った記述: R2-1 `@v5` の上げ先は文書に「最新の版」とあるので、未確認を書き換えた後の参照の形に絞った。R2-2 メジャー更新でのワークフローのコメントの修正は試しの前に、を足した）。修正 0f0b143（ドキュメント・`dependabot.yml` のコメントだけ。ワークフローは aeba72f から変わっていない）。`composer verify` green（PHPUnit 670 件）、`actionlint` ok、`dependabot.yml` VALID。スナップショットは clean 済み。review-loop の合計: 2 ラウンド、指摘 Low 8 件（修正 8、backlog 2〔R1-L1・R1-L2（issue-124）〕、対象外 2 件は記録のみ） |
+| 2026-12-22 16:35 | 4 | `gate-round.sh push`（HEAD=8223ada、T=2026-12-22T07:34:22Z）。PR #126 を作成（`Closes #124`、マイルストーン Version 1.0.6）。PR 作成時の Copilot のレビューは、G1 の前にこの T で `status` と `pulls/126/reviews` を見る |
