@@ -134,7 +134,8 @@ main が最後のタグより先に進んでいれば `prep`）。
 5. **GitHub Release**: `gh run list --workflow release.yml --limit 1` で run を見つけて `gh run watch <id> --exit-status`
    （`Build ZIP` → `Create GitHub Release` の 2 ジョブ）。`gh release view v<x.y.z>` で `saai-knowledge.zip` が付いたことを確かめる
 6. **デプロイ**: `gh workflow run deploy-wporg.yml -f version=<x.y.z>`。`gh run list --workflow deploy-wporg.yml --limit 1`
-   で run を見つけて背景で待ち、`gh run view <id> --log | grep -E 'Committed revision'` で SVN のリビジョンを控える
+   で run を見つけて背景で待ち（`Build ZIP` → `SVN Deploy` の 2 ジョブ。SVN の資格情報を受け取るのは `SVN Deploy` だけ）、
+   `gh run view <id> --log | grep -E 'Committed revision'` で SVN のリビジョンを控える
 7. **公開の確認**: `"$R" verify <x.y.z>`。plugins API とダウンロードの `WARN` は、WordPress.org 側の反映待ち
    （最大 24 時間）。数時間おきに `verify` を回し、遅いだけで再デプロイしない
 8. **後始末と報告**: 準備の PR のブランチは `/post-merge` で片付ける。報告には Release の URL、SVN のリビジョン、
@@ -155,10 +156,15 @@ main が最後のタグより先に進んでいれば `prep`）。
     API・ネットワークの一時的な失敗なら、`gh run rerun <id> --failed` で release ジョブだけをやり直す（`Build ZIP` の ZIP を
     そのまま使う。artifact は 7 日で消える）。前の attempt の artifact が取れずに落ちたら、`gh run rerun <id>` で全ジョブを
     やり直す（ZIP は作り直しになる）。直す修正が main に要るなら、`Build ZIP` と同じくタグを打ち直す
-- `deploy-wporg.yml` が `Stable tag` の照合で落ちた: タグの時点の `readme.txt` が違う。直してタグを打ち直す
-  （`check --tag` を通していれば起きない）
-- `deploy-wporg.yml` が SVN の段で落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
-  `gh run rerun <id>`（同じタグをもう一度デプロイする）
+- `deploy-wporg.yml` の `Build ZIP` が `Stable tag` の照合で落ちた: タグの時点の `readme.txt` が違う。直してタグを打ち直す
+  （`check --tag` を通していれば起きない）。`npm ci`・ビルドで落ちたなら SVN にはまだ何も送っていないので、一時的な失敗なら
+  `gh run rerun <id> --failed`
+- `deploy-wporg.yml` の `SVN Deploy` が落ちた（secrets・ネットワーク）: ログで SVN に何がコミットされたかを確かめてから
+  `gh run rerun <id> --failed`（`Build ZIP` の ZIP をそのまま使い、同じタグをもう一度デプロイする。SVN に `tags/<x.y.z>` が
+  できていれば `already published` で終わる）。artifact は 7 日で消えるので、取れずに落ちたら `gh run rerun <id>` で全ジョブを
+  やり直す（ZIP は作り直しになる）。タグのコミットの照合・ZIP の照合・展開の後の確認で落ちたなら、SVN にはまだ何も送っていない。
+  `--failed` は同じ ZIP・同じ `Build ZIP` の結果を使うので、同じ所でまた落ちる。原因（タグを付け替えた・artifact が壊れた）を
+  確かめてから、`gh run rerun <id>`（全ジョブ）か `gh workflow run` で実行し直す
 
 ### `verify <x.y.z>` — 公開後の確認だけ
 
