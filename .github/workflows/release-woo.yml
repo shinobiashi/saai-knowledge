@@ -10,8 +10,19 @@ name: Release (WooCommerce add-on)
 #   anyone signed in to GitHub) — the paid add-on, built. Only users with
 #   write access see drafts. The last step checks that the release is a
 #   draft and that its assets' download URLs are a 404 to a client that is
-#   not signed in. The write token reaches only the steps that run gh, never
-#   the ones that run third-party code (npm ci's install scripts, the build).
+#   not signed in.
+# - One job, unlike release.yml: the built add-on cannot go through an
+#   artifact to a second job (see above), so the third-party code (npm ci's
+#   install scripts, the build) runs in the job that has the write token.
+#   Of the run: steps, only the ones that run gh get the token (in env:),
+#   and checkout leaves none in .git/config (persist-credentials: false).
+#   But checkout and setup-node get it too (their token input defaults to
+#   github.token), and code an earlier step ran can reach the later steps
+#   (GITHUB_ENV, the downloaded actions). So the actions are pinned to full
+#   commit SHAs, with the tag the SHA was taken from in a comment (a tag can
+#   be moved to other code; Dependabot, .github/dependabot.yml, updates the
+#   SHA and the comment together), and no npm cache is restored (the cache
+#   is saved by other workflows' runs).
 # - release.yml's 'v*' filter does not match 'woo-v*', so the free plugin's
 #   release never runs for these tags (and this one never runs for v* tags).
 # - One tag per version, one ZIP per tag: a version's ZIP is never replaced.
@@ -46,14 +57,16 @@ jobs:
       SLUG: saai-knowledge-for-woocommerce
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v5
+      # No cache: 'npm', and package-manager-cache: false, because v5 turns
+      # the cache on by itself once package.json has a packageManager field.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '24'
-          cache: 'npm'
+          package-manager-cache: false
 
       - run: npm ci
 

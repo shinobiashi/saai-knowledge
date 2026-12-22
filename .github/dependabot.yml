@@ -1,0 +1,30 @@
+# Version updates for the GitHub Actions in .github/workflows/ only (no npm,
+# no composer).
+#
+# The jobs that get a write token or secrets (release.yml's release,
+# release-woo.yml, deploy-wporg.yml's SVN Deploy) pin their actions to full
+# commit SHAs with the tag in a comment; Dependabot updates the SHA and the
+# comment together. The other jobs (CI, and the build jobs) keep tags such
+# as @v5, which Dependabot updates to the next major version. One grouped
+# pull request covers them all.
+#
+# A pull request that changes release.yml, release-woo.yml or
+# deploy-wporg.yml needs the same trial runs as any other change to them
+# before it is merged: the pull request's CI does not run those workflows
+# (.claude/rules/build-packaging.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A release is not taken until it is 7 days old (the default is 3), so a
+    # hijacked release has longer to be found and pulled first.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns:
+          - '*'
