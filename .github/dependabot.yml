@@ -5,8 +5,9 @@
 # release-woo.yml, deploy-wporg.yml's SVN Deploy) pin their actions to full
 # commit SHAs with the tag in a comment; Dependabot updates the SHA and the
 # comment together. The other jobs (CI, and the build jobs) keep tags such
-# as @v5, which Dependabot updates to the next major version. One grouped
-# pull request covers them all.
+# as @v5, which Dependabot updates too (to which version is not documented;
+# see .claude/rules/build-packaging.md). One grouped pull request covers
+# them all.
 #
 # A pull request that changes release.yml, release-woo.yml or
 # deploy-wporg.yml needs the same trial runs as any other change to them
