@@ -5,10 +5,10 @@
 - タスク: Issue #124（無料版 1.0.6）— 書き込み・secrets を持つジョブのアクションを SHA で固定し、Dependabot（github-actions）で更新する（backlog R1-X2（issue-115））
 - 開始: 2026-12-22
 - PR: #126 <https://github.com/shinobiashi/saai-knowledge/pull/126>
-- 現在のステップ: 7（G1 済み。G2 は Copilot だけに依頼）
+- 現在のステップ: 8（完了。最終報告は final-report.md）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - 順序の変更（計画で承認）: 実装のコミットの後、review-loop の前にブランチを push し、試しを行う（#115・#119 と同じ）。タグの push・削除と dispatch は auto-commit の範囲外で、1 回ごとに承認を取る
-- Copilot: 依頼 1 回 / 未収束（G1 で新規 1 件）
+- Copilot: 依頼 2 回 / 収束（G2 で新規指摘なし）
 - Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## 計画のときのユーザー判断（2026-12-22）
@@ -49,3 +49,6 @@
 | 2026-12-22 16:34 | 4 | `gate-round.sh push`（HEAD=8223ada、T=2026-12-22T07:34:22Z）。PR #126 を作成（`Closes #124`、マイルストーン Version 1.0.6）。PR 作成時の Copilot のレビューは、G1 の前にこの T で `status` と `pulls/126/reviews` を見る |
 | 2026-12-22 16:35 | 4 | 状態ファイルの記録のコミット f2b4e60 を push（T=2026-12-22T07:35:09Z） |
 | 2026-12-22 16:49 | 7 | G1（`request-gate-review.sh --request-codex --wait-ci`。CI green の後に依頼）: Codex は新規 0 件で収束。Copilot はレビュー本文 2 本（スレッドなし）で、1 本目の要約のログの時刻の乱れを G1-1（Low）として 7d35284 で修正。2 本とも「Needs a closer look」の理由は、PR 本文の「未確認」（マージ後の Dependabot・本番の `svn commit`）だけ。詳細は G1.md |
+| 2026-12-22 16:50 | 7 | G1 の修正 7d35284 と記録 bc16558 を push（T=2026-12-22T07:50:52Z）。G1 のサマリを PR に投稿 |
+| 2026-12-22 17:20 | 7 | G2（`--copilot-only --wait-ci`）: Copilot は bc16558 にレビュー本文 2 本、どちらも「No open issues」で、「Needs a closer look」の理由は PR 本文の「未確認」だけ → 収束。両 bot が収束したので Step 8 へ。詳細は G2.md |
+| 2026-12-22 17:21 | 8 | 最終報告（final-report.md） |
