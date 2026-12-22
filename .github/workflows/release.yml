@@ -8,14 +8,20 @@ name: Release
 # share a runner:
 # - build runs the third-party code (npm ci's install scripts, the build)
 #   with a read-only token, and hands the ZIP on as an artifact (the free
-#   plugin's ZIP is public anyway).
+#   plugin's ZIP is public anyway). It restores no npm cache, so the ZIP is
+#   built only from the registry's packages.
 # - release has the write token and runs none of that code: no checkout, no
-#   setup-node (so no npm cache is restored), only download-artifact and the
-#   runner's gh. It checks the ZIP against the SHA-256 build printed, then
-#   creates the release.
+#   setup-node, only download-artifact and the runner's gh. It checks the
+#   ZIP against the SHA-256 build printed, then creates the release.
 # This keeps the write token away from the dependencies. It does not make
 # the ZIP itself trustworthy: whatever the build job made is what gets
 # published.
+#
+# The release job's action is pinned to a full commit SHA, with the tag the
+# SHA was taken from in a comment: a tag can be moved to other code, which
+# would then run with the write token. Dependabot (.github/dependabot.yml)
+# updates the SHA and the comment together. The build job, which has a
+# read-only token, keeps tags (#124).
 on:
   push:
     tags:
@@ -36,10 +42,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # No npm cache. The cache is saved by other workflows' runs, and this
+      # ZIP is attached to the public release. No cache: 'npm', and
+      # package-manager-cache: false, because v5 turns the cache on by
+      # itself once package.json has a packageManager field.
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-          cache: 'npm'
+          package-manager-cache: false
 
       - run: npm ci
 
@@ -71,7 +81,7 @@ jobs:
       contents: write
     steps:
       # An artifact of the same run needs no github-token.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: saai-knowledge-zip
           path: dist

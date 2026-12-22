@@ -47,7 +47,7 @@ FAQ / Knowledge Base / 用語集を提供する WordPress プラグインのモ�
 | `woocommerce.md` | WooCommerce 連携・有料版 | 有料版のすべて、無料版の FAQ リスト / オートリンク |
 | `i18n.md` | 翻訳ファイルの生成・テキストドメインのロード・`wp_trim_words()` | `languages/`、`bin/i18n-*.sh`、本体ファイル、関係するクラス |
 | `testing.md` | PHPUnit / Playwright の落とし穴 | `tests/`、PHPUnit / Playwright の設定、テスト用の `bin/`、`.wp-env.json` |
-| `build-packaging.md` | composer / npm・配布 ZIP・Plugin Check・SVN デプロイ | `package.json`・`composer.json`・ロックファイル、`.github/workflows/`、`bin/`、`readme.txt`・`changelog.txt` |
+| `build-packaging.md` | composer / npm・配布 ZIP・Plugin Check・SVN デプロイ・アクションの SHA 固定と Dependabot | `package.json`・`composer.json`・ロックファイル、`.github/workflows/`・`.github/dependabot.yml`、`bin/`、`readme.txt`・`changelog.txt` |
 | `docs-markdown.md` | ドキュメントの Markdown の書式 | `*.md` |
 
 ## Git 運用（重要）
