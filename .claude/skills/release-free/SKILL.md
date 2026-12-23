@@ -138,8 +138,17 @@ main が最後のタグより先に進んでいれば `prep`）。
    `gh run view <id> --log | grep -E 'Committed revision'` で SVN のリビジョンを控える
 7. **公開の確認**: `"$R" verify <x.y.z>`。plugins API とダウンロードの `WARN` は、WordPress.org 側の反映待ち
    （最大 24 時間）。数時間おきに `verify` を回し、遅いだけで再デプロイしない
-8. **後始末と報告**: 準備の PR のブランチは `/post-merge` で片付ける。報告には Release の URL、SVN のリビジョン、
-   plugins API の版数、Issue の状態、残っていること（次の版の Issue、言語パック）を書く
+8. **マイルストーンを閉じる**: `"$R" verify` で SVN に `tags/<x.y.z>` があることを確かめた後に行う（plugins API の反映は待たない）。
+
+   ```sh
+   gh api 'repos/{owner}/{repo}/milestones?state=open' --jq '.[] | select(.title == "Version <x.y.z>") | [.number, .open_issues] | @tsv'
+   gh api -X PATCH 'repos/{owner}/{repo}/milestones/<number>' -f state=closed --jq '[.title, .state] | @tsv'
+   ```
+
+   `open_issues`（PR も数える）が 0 でなければ閉じずに、残りを次の版へ移すかを確認する（停止）。
+   1.0.5 ではこの手順が無く、公開後も open のまま残った
+9. **後始末と報告**: 準備の PR のブランチは `/post-merge` で片付ける。報告には Release の URL、SVN のリビジョン、
+   plugins API の版数、Issue とマイルストーンの状態、残っていること（次の版の Issue、言語パック）を書く
 
 失敗したとき:
 
