@@ -609,6 +609,58 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A scheduled post published while a client walks the export sorts by its
+	 * own, older date, and the cursor may already be past it: that sync does
+	 * not return it. The next one does. It asks from the time the sync before
+	 * it began (DESIGN.md §7.4), and the post entered the export after that.
+	 */
+	public function test_a_post_published_behind_the_cursor_arrives_in_the_next_sync() {
+		$first     = $this->create_post( 'saai_faq', 'First' );
+		$second    = $this->create_post( 'saai_faq', 'Second' );
+		$scheduled = $this->create_post(
+			'saai_faq',
+			'Scheduled',
+			array(
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+			)
+		);
+
+		$this->set_modified( $first, '-3 hours' );
+		$this->set_modified( $second, '-2 hours' );
+		$this->set_modified( $scheduled, '-10 days' );
+
+		$started = time();
+
+		$walked = $this->walk(
+			array(
+				'types'          => 'faq',
+				'per_page'       => 1,
+				'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ),
+			),
+			static function ( int $page ) use ( $scheduled ): void {
+				if ( 1 === $page ) {
+					wp_publish_post( $scheduled );
+				}
+			}
+		);
+
+		// Not a promise, but the case this test is about: the post sorts
+		// before the page the client had already read.
+		$this->assertSame( array( $first, $second ), $walked );
+
+		$next = $this->walk(
+			array(
+				'types'          => 'faq',
+				'per_page'       => 1,
+				'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', $started - 5 * MINUTE_IN_SECONDS ),
+			)
+		);
+
+		$this->assertSame( array( $scheduled ), $next );
+	}
+
+	/**
 	 * A post that left the export and came back with an unchanged
 	 * post_modified_gmt is matched too: the client deleted it when it was
 	 * listed as removed.
