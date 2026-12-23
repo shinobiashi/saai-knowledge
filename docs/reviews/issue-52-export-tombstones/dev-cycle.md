@@ -4,11 +4,11 @@
 - 記録: docs/reviews/issue-52-export-tombstones/
 - タスク: Issue #52（無料版 1.1.0）— RAG エクスポートの増分同期に、削除・非公開化の通知（`/export/deleted`）を足す。backlog Plan-X1（issue-53、予約投稿の同期漏れ）も同じ変更履歴テーブルで扱う
 - 開始: 2026-12-23
-- PR: 未作成
-- 現在のステップ: 4（push・PR 作成）
+- PR: #129 https://github.com/shinobiashi/saai-knowledge/pull/129
+- 現在のステップ: 6（G2 の依頼・CI 待ち。Copilot だけ）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`、モデルは Fable 5.2（ユーザー了承）
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- Copilot: 依頼 1 回 / 未収束
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
 
@@ -25,3 +25,5 @@
 | 2026-12-23 23:03 | 3 | review-loop R1（対象 main...b96cf39）: CHANGES REQUESTED。Medium 2 件を修正（431827a）。R1-1 = 失敗経路で、記録できなかった変更があるのに履歴が「完全」と答える（有効化の最初の失敗・読み取りの失敗の後の再試行待ち・止まった後のプロセス）→ 履歴は開始日時があるときだけ動く、という不変条件に。R1-2 = `complete_since`・`deleted_at`・`X-SAAI-Complete-Since` に `Z` を付ける（**計画に無い契約の変更。PR 本文に書く**。`updated_at` は変えない）。この PR が書いた文言の誤り 4 件（R1-L1〜L4）もその場で修正。backlog へ 4 件（R1-L5・R1-L6・R1-X1・R1-X2）。PHPUnit 757 件、ミューテーション 12 種を検出、Plugin Check 0 件、dev サイトの実 HTTP で確認 |
 | 2026-12-23 23:41 | 3 | review-loop R2（対象 b96cf39...c66a074）: **APPROVE**。R1-1・R1-2 は解消（ミューテーション 12 種を c66a074 で検出、サブエージェントはスタブで 20,000 通りの操作の並びを流して違反 0）。新規 Medium 1 件（R2-1: 有効化のやり直しが、開始日時を消すクエリの成功だけに懸かっていた）と、R1 で足した関数の Low 1 件（R2-2: 夏時間のあるサイトで日時が 1 時間ずれる）、文言 1 件（R2-3）を修正（758c411。2 件とも実 DB のテストで再現してから）。backlog へ 3 件（R2-L1・R2-L2・R2-X1）。PHPUnit 759 件（2658 assertions）、PHPStan No errors、PHPCS 0 件、Plugin Check 0 件、ミューテーション 14 種を検出。既存の E2E 32 件 green（c66a074 で実行。以後の変更は `install()` の条件と日時の書式だけ）。見た目の測り直しは対象外（表示・画面の文言に変更なし） |
 | 2026-12-23 23:50 | 3 | R2 の後の確認: tests DB のテーブルを消してから全体のテスト（CI と同じ状態）759 件 green（bc771e9）。dev サイトで、ゴミ箱 → プラグイン停止 → 公開に戻す → 有効化の後、`/export/deleted` が空・`complete_since` が現在時刻・投稿は `/export` に出ることを WP-CLI と実 HTTP で確認（bc771e9）。有効化で 2 つのクエリが続けて失敗する経路を backlog に追記（R2-L3） |
+| 2026-12-23 23:52 | 4 | 初回 push（HEAD 9ffa539、T = 2026-12-23T14:47:58Z）、PR #129 を作成（マイルストーン Version 1.1.0）。この記録は G1 の記録と一緒にコミットする（間に push を挟むと、PR 作成時に届く Copilot のスレッドが G1 の `T` より前になるため） |
+| 2026-12-24 00:23 | 5-7 | CI green（9ffa539、workflow 2 本）。G1: Codex は指摘なし（収束）。Copilot は 1 件（G1-1: 同期の途中で公開された予約投稿は、カーソルが通過済みならその回に出ない）。保留（設計どおり。次回の同期の起点は今回の開始時刻より前なので必ず届く）。コードは変えず、この挙動をテストと DESIGN.md §7.4 に固定（0cdf429）。PHPUnit 760 件 green。見た目の測り直しは対象外（テストとドキュメントだけ） |
