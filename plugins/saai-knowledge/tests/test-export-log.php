@@ -827,6 +827,33 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
+	 * WordPress matches a route whatever the case of its path, and the
+	 * request has the path as it was sent. Each route still takes its own
+	 * cursors, and only those.
+	 */
+	public function test_each_route_takes_its_own_cursors_whatever_the_case_of_the_path() {
+		$cursors  = array( '20260101000000-1', '20260101000000-1-20260101000000', 'p20260101000000-1' );
+		$statuses = array();
+
+		foreach ( array( '/saai-knowledge/v1/EXPORT/DELETED', '/saai-knowledge/v1/EXPORT' ) as $route ) {
+			foreach ( $cursors as $cursor ) {
+				$request = new WP_REST_Request( 'GET', $route );
+				$request->set_param( 'cursor', $cursor );
+
+				$statuses[ $route ][] = $this->server->dispatch( $request )->get_status();
+			}
+		}
+
+		$this->assertSame(
+			array(
+				'/saai-knowledge/v1/EXPORT/DELETED' => array( 200, 400, 400 ),
+				'/saai-knowledge/v1/EXPORT'         => array( 400, 200, 200 ),
+			),
+			$statuses
+		);
+	}
+
+	/**
 	 * An unusable cursor or page size is an error: ignoring it would restart
 	 * the sync, or end it early.
 	 */
@@ -835,6 +862,9 @@ class Test_Export_Log extends WP_UnitTestCase {
 			array(
 				array( 'cursor' => 'nonsense' ),
 				array( 'cursor' => '20261341000000-1' ),
+				// The export's cursors.
+				array( 'cursor' => '20260101000000-1-20260101000000' ),
+				array( 'cursor' => 'p20260101000000-1' ),
 				array( 'per_page' => 0 ),
 				array( 'per_page' => 201 ),
 				array( 'format' => 'csv' ),

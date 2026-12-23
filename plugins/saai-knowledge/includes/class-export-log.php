@@ -571,6 +571,50 @@ final class Export_Log {
 	}
 
 	/**
+	 * Whether a post of the given types entered the export at or after a
+	 * time, going by the rows alone. The export asks at the end of a sync by
+	 * cursor, to know whether to go on with what entered while it ran; a row
+	 * whose post it then doesn't return costs one empty page.
+	 *
+	 * @param string[] $post_types Post types to look for, from POST_TYPES.
+	 * @param string   $since_gmt  UTC "Y-m-d H:i:s", inclusive.
+	 * @return bool|null False while the log is not running. Null when the rows could not be read.
+	 */
+	public function entered_since( array $post_types, string $since_gmt ): ?bool {
+		$post_types = array_values( array_intersect( self::POST_TYPES, $post_types ) );
+
+		if ( ! $post_types || ! $this->is_ready() ) {
+			return false;
+		}
+
+		$post_types = array_pad( $post_types, count( self::POST_TYPES ), $post_types[0] );
+
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the plugin's own table; a sync has to read what is there now.
+		$found = $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT post_id FROM %i WHERE event = %s AND post_type IN ( %s, %s, %s ) AND changed_gmt >= %s LIMIT 1',
+				self::table_name(),
+				self::EVENT_PUBLISHED,
+				$post_types[0],
+				$post_types[1],
+				$post_types[2],
+				$since_gmt
+			)
+		);
+
+		// "Nothing entered" would end the sync.
+		if ( '' !== (string) $wpdb->last_error ) {
+			$this->check_table();
+
+			return null;
+		}
+
+		return null !== $found;
+	}
+
+	/**
 	 * The UTC date-time ("Y-m-d H:i:s") this log is complete from: every
 	 * post that left or entered the export at or after it has its row.
 	 * Before it, rows may never have been written (the plugin was inactive,

@@ -80,6 +80,16 @@ final class Export {
 	private const COMPLETE_SINCE_HEADER = 'X-SAAI-Complete-Since';
 
 	/**
+	 * The column the export query reads the time a post entered the export
+	 * into, when it returns what entered during a sync: the next cursor is
+	 * built from it. Not a field of the post — take_entered_times() removes
+	 * it from the rows again.
+	 *
+	 * @var string
+	 */
+	private const ENTERED_FIELD = 'saai_export_entered_gmt';
+
+	/**
 	 * The key holding the rows in each route's envelope — what
 	 * maybe_serve_jsonl() writes out, one per line.
 	 *
@@ -207,6 +217,7 @@ final class Export {
 		$args['types']['description']          = __( 'Comma-separated content types to list (faq,kb,glossary). Defaults to all.', 'saai-knowledge' );
 		$args['modified_after']['description'] = __( 'Only list content removed at or after this ISO 8601 date-time. Inclusive: pass the same value as to the export. When it is earlier than the complete_since of the response, the list may be incomplete: do a full sync instead.', 'saai-knowledge' );
 		$args['cursor']['description']         = __( 'Continue after the previous page: pass the next_cursor (or X-SAAI-Next-Cursor header) of the response you just received, with the other parameters unchanged, until there is none. Treat it as opaque, and use it within one sync only.', 'saai-knowledge' );
+		$args['cursor']['validate_callback']   = array( $this, 'validate_deleted_cursor' );
 
 		register_rest_route(
 			self::NAMESPACE_ROUTE,
@@ -311,6 +322,10 @@ final class Export {
 	 * or totals: the query only sees what is left after the cursor, so the
 	 * same keys would silently mean "remaining" instead of "all".
 	 *
+	 * A sync by cursor has two parts — see query_records(). The cursor says
+	 * which one a request is in, and carries the time the sync began from
+	 * its first response on.
+	 *
 	 * For `format=jsonl`, this same envelope is what maybe_serve_jsonl()
 	 * reads its records back out of; the envelope itself is only actually
 	 * sent to the client for `format=json`.
@@ -325,9 +340,14 @@ final class Export {
 		$page           = max( 1, (int) $request->get_param( 'page' ) );
 		$per_page       = (int) $request->get_param( 'per_page' );
 
-		$cursor = $this->parse_cursor( (string) $request->get_param( 'cursor' ) );
+		$cursor = $this->parse_export_cursor( (string) $request->get_param( 'cursor' ) );
 
-		$result = $this->query_records( $type_keys, $modified_after, $page, $per_page, $format, $cursor );
+		// When this sync began: now, for a first page, taken before its query
+		// runs — a post published right after that read must not count as
+		// earlier than the sync. By the clock Export_Log stamps its rows with.
+		$started = $cursor['started'] ?? gmdate( 'Y-m-d H:i:s' );
+
+		$result = $this->query_records( $type_keys, $modified_after, $page, $per_page, $format, $cursor, $started );
 
 		if ( is_wp_error( $result ) ) {
 			return $result;
@@ -385,7 +405,7 @@ final class Export {
 	public function handle_deleted_request( \WP_REST_Request $request ) {
 		$type_map = array_intersect_key( $this->post_types(), array_flip( $this->resolve_type_keys( (string) $request->get_param( 'types' ) ) ) );
 		$per_page = max( 1, (int) $request->get_param( 'per_page' ) );
-		$cursor   = $this->parse_cursor( (string) $request->get_param( 'cursor' ) );
+		$cursor   = $this->parse_deleted_cursor( (string) $request->get_param( 'cursor' ) );
 
 		// One extra row tells whether anything is left.
 		$rows = $this->log->removed( array_values( $type_map ), $this->modified_after_gmt( (string) $request->get_param( 'modified_after' ) ), $cursor, $per_page + 1 );
@@ -470,8 +490,13 @@ final class Export {
 	}
 
 	/**
-	 * The `cursor` param's validate_callback. An unusable cursor has to be an
-	 * error: ignoring it would restart the sync from the first page.
+	 * The export's `cursor` param's validate_callback. An unusable cursor has
+	 * to be an error: ignoring it would restart the sync from the first page.
+	 *
+	 * Each route takes its own cursors only — see validate_deleted_cursor()
+	 * for the other one. The removed list's cursor says nothing of when the
+	 * sync began, so the export could not go on to what entered during it:
+	 * it would end the sync early, without a word.
 	 *
 	 * @param mixed            $value   Raw param value.
 	 * @param \WP_REST_Request $request Request object.
@@ -485,42 +510,151 @@ final class Export {
 			return $valid;
 		}
 
-		if ( '' !== $value && null === $this->parse_cursor( (string) $value ) ) {
-			return new \WP_Error( 'rest_invalid_param', __( 'cursor must be a next_cursor value returned by this endpoint.', 'saai-knowledge' ) );
+		return '' === $value || null !== $this->parse_export_cursor( (string) $value ) ? true : $this->invalid_cursor();
+	}
+
+	/**
+	 * The removed list's `cursor` param's validate_callback.
+	 *
+	 * A callback of its own, set where the route is registered, and not one
+	 * that asks the request which route it is: WordPress matches a route
+	 * whatever the case of the path, and the request has the path as sent.
+	 *
+	 * @param mixed            $value   Raw param value.
+	 * @param \WP_REST_Request $request Request object.
+	 * @param string           $param   Param name.
+	 * @return true|\WP_Error
+	 */
+	public function validate_deleted_cursor( $value, \WP_REST_Request $request, string $param ) {
+		$valid = rest_validate_request_arg( $value, $request, $param );
+
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
 		}
 
-		return true;
+		return '' === $value || null !== $this->parse_deleted_cursor( (string) $value ) ? true : $this->invalid_cursor();
 	}
 
 	/**
-	 * Builds the cursor pointing just after a post: its post_modified_gmt
-	 * digits and its ID, the two columns the export query sorts by.
+	 * The error for a cursor that is not one of the route's own.
 	 *
-	 * @param \WP_Post $post The last post of a page.
+	 * @return \WP_Error
+	 */
+	private function invalid_cursor(): \WP_Error {
+		return new \WP_Error( 'rest_invalid_param', __( 'cursor must be a next_cursor value returned by this endpoint.', 'saai-knowledge' ) );
+	}
+
+	/**
+	 * Builds the export's cursor pointing just after a post: its
+	 * post_modified_gmt digits and its ID, the two columns the export query
+	 * sorts by, and the time the sync began.
+	 *
+	 * @param \WP_Post $post    The last post of a page.
+	 * @param string   $started UTC "Y-m-d H:i:s" the sync began at.
 	 * @return string
 	 */
-	private function build_cursor( \WP_Post $post ): string {
-		return preg_replace( '/\D/', '', $post->post_modified_gmt ) . '-' . $post->ID;
+	private function build_cursor( \WP_Post $post, string $started ): string {
+		return preg_replace( '/\D/', '', $post->post_modified_gmt ) . '-' . $post->ID . '-' . preg_replace( '/\D/', '', $started );
 	}
 
 	/**
-	 * Parses a cursor built by build_cursor().
+	 * Builds the export's cursor for what entered during the sync: the
+	 * digits of the time a post entered, and its ID — the two columns that
+	 * part of the sync is sorted by. The "p" tells it from build_cursor()'s.
+	 * ID 0 points before every post of that second: the start.
 	 *
-	 * The date is checked, not only its shape: MySQL can reject a comparison
-	 * with an impossible date-time, which would turn a bad request into a
-	 * server error. The all-zero date is a value post_modified_gmt can
-	 * really hold, so it stays valid. 18 digits keep the ID within a 64-bit
-	 * integer.
+	 * @param string $entered_gmt UTC "Y-m-d H:i:s".
+	 * @param int    $post_id     Post ID, or 0.
+	 * @return string
+	 */
+	private function build_entered_cursor( string $entered_gmt, int $post_id ): string {
+		return 'p' . preg_replace( '/\D/', '', $entered_gmt ) . '-' . $post_id;
+	}
+
+	/**
+	 * Parses a cursor of the export: build_cursor()'s or
+	 * build_entered_cursor()'s.
+	 *
+	 * @param string $cursor Raw cursor.
+	 * @return array|null Null when empty or malformed.
+	 * @phpstan-return array{modified_gmt: string, id: int, started: string}|array{entered_gmt: string, id: int}|null
+	 */
+	private function parse_export_cursor( string $cursor ): ?array {
+		if ( preg_match( '/^(\d{14})-([1-9]\d{0,17})-(\d{14})$/D', $cursor, $m ) ) {
+			$modified_gmt = self::cursor_datetime( $m[1], true );
+			$started      = self::cursor_datetime( $m[3] );
+
+			if ( null === $modified_gmt || null === $started ) {
+				return null;
+			}
+
+			return array(
+				'modified_gmt' => $modified_gmt,
+				'id'           => (int) $m[2],
+				'started'      => $started,
+			);
+		}
+
+		if ( preg_match( '/^p(\d{14})-(0|[1-9]\d{0,17})$/D', $cursor, $m ) ) {
+			$entered_gmt = self::cursor_datetime( $m[1] );
+
+			if ( null === $entered_gmt ) {
+				return null;
+			}
+
+			return array(
+				'entered_gmt' => $entered_gmt,
+				'id'          => (int) $m[2],
+			);
+		}
+
+		return null;
+	}
+
+	/**
+	 * Parses a cursor of the removed list: the digits of the time a post
+	 * left the export, and its ID.
 	 *
 	 * @param string $cursor Raw cursor.
 	 * @return array{modified_gmt: string, id: int}|null Null when empty or malformed.
 	 */
-	private function parse_cursor( string $cursor ): ?array {
-		if ( ! preg_match( '/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-([1-9]\d{0,17})$/D', $cursor, $m ) ) {
+	private function parse_deleted_cursor( string $cursor ): ?array {
+		if ( ! preg_match( '/^(\d{14})-([1-9]\d{0,17})$/D', $cursor, $m ) ) {
 			return null;
 		}
 
-		$is_zero_date = str_starts_with( $cursor, '00000000000000-' );
+		$changed_gmt = self::cursor_datetime( $m[1], true );
+
+		if ( null === $changed_gmt ) {
+			return null;
+		}
+
+		return array(
+			'modified_gmt' => $changed_gmt,
+			'id'           => (int) $m[2],
+		);
+	}
+
+	/**
+	 * A cursor's 14 date-time digits as the UTC "Y-m-d H:i:s" the queries
+	 * compare with.
+	 *
+	 * The date is checked, not only its shape: MySQL can reject a comparison
+	 * with an impossible date-time, which would turn a bad request into a
+	 * server error. The all-zero date is a value post_modified_gmt can
+	 * really hold, so a position may have it. In the regular expressions
+	 * around this, 18 digits keep the ID within a 64-bit integer.
+	 *
+	 * @param string $digits       YYYYMMDDhhmmss.
+	 * @param bool   $zero_is_real Whether the all-zero date is valid.
+	 * @return string|null Null when the digits are no date-time.
+	 */
+	private static function cursor_datetime( string $digits, bool $zero_is_real = false ): ?string {
+		if ( ! preg_match( '/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/D', $digits, $m ) ) {
+			return null;
+		}
+
+		$is_zero_date = $zero_is_real && '00000000000000' === $digits;
 		$is_real_date = checkdate( (int) $m[2], (int) $m[3], (int) $m[1] )
 			&& (int) $m[4] < 24 && (int) $m[5] < 60 && (int) $m[6] < 60;
 
@@ -528,10 +662,7 @@ final class Export {
 			return null;
 		}
 
-		return array(
-			'modified_gmt' => "{$m[1]}-{$m[2]}-{$m[3]} {$m[4]}:{$m[5]}:{$m[6]}",
-			'id'           => (int) $m[7],
-		);
+		return "{$m[1]}-{$m[2]}-{$m[3]} {$m[4]}:{$m[5]}:{$m[6]}";
 	}
 
 	/**
@@ -678,16 +809,33 @@ final class Export {
 	/**
 	 * Runs the export query and builds one record per matching post.
 	 *
+	 * A sync by cursor has two parts. The first is every matching post by
+	 * post_modified_gmt, then ID. A post that enters the export while a
+	 * client reads that — a scheduled post core publishes without touching
+	 * its date, a post created with an earlier date — takes its place in
+	 * that order, which the cursor may already be past. So the second part
+	 * is what entered the export since the sync began (Export_Log), in the
+	 * order it entered: the last page of the first part hands out a cursor
+	 * for it when there is any. A post published ahead of the cursor comes
+	 * in both parts, and the client keeps one record per id (PR #129 G1-1).
+	 *
+	 * Two things are still left to the next sync, whose `modified_after` is
+	 * earlier than this sync's start: what enters after the last page was
+	 * read, and a post entering in the very second the last post of a page
+	 * of the second part entered in, with a lower ID than that post, after
+	 * the page was read.
+	 *
 	 * @param string[] $type_keys      Type keys to include, see post_types(). Empty means no results.
 	 * @param string   $modified_after ISO 8601 date-time, or '' for no lower bound.
 	 * @param int      $page           1-based page number. Ignored when $cursor is set.
 	 * @param int      $per_page       Records per page.
 	 * @param string   $format         'json'/'jsonl' (REST) or 'csv' (admin download) — passed through to the saai_export_record filter.
-	 * @param array    $cursor         Position to continue after, see parse_cursor(), or null to page by number.
-	 * @phpstan-param array{modified_gmt: string, id: int}|null $cursor
+	 * @param array    $cursor         Position to continue after, see parse_export_cursor(), or null to page by number.
+	 * @param string   $started        UTC "Y-m-d H:i:s" a sync beginning with this page began at, for its next_cursor, or '' when the caller follows no cursor (the admin download): next_cursor is then null.
+	 * @phpstan-param array{modified_gmt: string, id: int, started: string}|array{entered_gmt: string, id: int}|null $cursor
 	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int, next_cursor: string|null}|\WP_Error The totals are 0 when $cursor is set.
 	 */
-	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null ) {
+	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null, string $started = '' ) {
 		$type_map      = $this->post_types();
 		$post_type_map = array();
 
@@ -697,7 +845,14 @@ final class Export {
 			}
 		}
 
-		if ( ! $post_type_map ) {
+		$log_ready = $this->log->is_ready();
+		$entered   = null !== $cursor && isset( $cursor['entered_gmt'] );
+
+		// What entered is read from the log. Not running, the log has lost
+		// changes: the sync ends here, as it did before the log existed. The
+		// removed list is an error meanwhile, and its complete_since moves on
+		// when the log starts over, which tells the client to sync in full.
+		if ( ! $post_type_map || ( $entered && ! $log_ready ) ) {
 			return array(
 				'records'     => array(),
 				'total_items' => 0,
@@ -721,11 +876,11 @@ final class Export {
 			'saai_export_query'   => true,
 			'saai_export_cursor'  => $cursor,
 			'saai_export_after'   => $this->modified_after_gmt( $modified_after ),
-			// Whether export_clauses() may read the export log. While the
-			// log isn't running (no table, or stopped until the next request
-			// starts it over) the export works as it did before the log
-			// existed.
-			'saai_export_log'     => $this->log->is_ready(),
+			// Whether this query may read the export log, for `modified_after`
+			// and for what entered during a sync. While the log isn't running
+			// (no table, or stopped until the next request starts it over)
+			// the export works as it did before the log existed.
+			'saai_export_log'     => $log_ready,
 			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
 			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
@@ -787,16 +942,21 @@ final class Export {
 			remove_filter( 'posts_results', $capture, PHP_INT_MIN );
 		}
 
+		$failed = new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+
 		// Without this, a failed query would look like the end of the sync.
 		if ( '' !== $db_error ) {
 			// The log's table may be the reason: if it is gone, the next
 			// request creates it.
-			if ( $query_args['saai_export_log'] && '' !== $query_args['saai_export_after'] ) {
+			if ( $log_ready && ( $entered || '' !== $query_args['saai_export_after'] ) ) {
 				$this->log->check_table();
 			}
 
-			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+			return $failed;
 		}
+
+		// Off the posts before anything else sees them: see ENTERED_FIELD.
+		$entered_at = $this->take_entered_times( $rows ) + $this->take_entered_times( (array) $wp_query->posts );
 
 		// Not max_num_pages: core divides by posts_per_page, which another
 		// plugin may have changed.
@@ -812,6 +972,35 @@ final class Export {
 		// Another plugin's JOIN can repeat a row: then this post is not extra.
 		if ( $last_row instanceof \WP_Post && $extra_id === $last_row->ID ) {
 			$extra_id = 0;
+		}
+
+		$next_cursor = null;
+
+		if ( $last_row instanceof \WP_Post && $entered ) {
+			$entered_gmt = $entered_at[ $last_row->ID ] ?? '';
+
+			// No position to go on from: ending the sync here would leave
+			// out the rest without a word.
+			if ( ! preg_match( '/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $entered_gmt ) ) {
+				return $failed;
+			}
+
+			$next_cursor = $this->build_entered_cursor( $entered_gmt, $last_row->ID );
+		} elseif ( $last_row instanceof \WP_Post && '' !== $started ) {
+			$next_cursor = $this->build_cursor( $last_row, $started );
+		} elseif ( ! $has_more && null !== $cursor && isset( $cursor['started'] ) && $log_ready ) {
+			// The last page of the first part. A first page that is also the
+			// last was one read, which nothing can have slipped past.
+			$has_entered = $this->log->entered_since( array_keys( $post_type_map ), $cursor['started'] );
+
+			// Not knowing is not "nothing entered".
+			if ( null === $has_entered ) {
+				return $failed;
+			}
+
+			if ( $has_entered ) {
+				$next_cursor = $this->build_entered_cursor( $cursor['started'], 0 );
+			}
 		}
 
 		// 'cache_results' => false also turns off core's own term/meta cache
@@ -839,8 +1028,40 @@ final class Export {
 			'records'     => array_values( $records ),
 			'total_items' => $total_items,
 			'total_pages' => $total_pages,
-			'next_cursor' => $last_row instanceof \WP_Post ? $this->build_cursor( $last_row ) : null,
+			'next_cursor' => $next_cursor,
 		);
+	}
+
+	/**
+	 * Takes the time each post entered the export off the rows of the export
+	 * query (ENTERED_FIELD) and returns it by post ID. Left on the posts, it
+	 * would reach saai_export_record callbacks and the object cache as if it
+	 * were a field of the post.
+	 *
+	 * Read with get_object_vars(): WP_Post answers a property it doesn't have
+	 * from the post's meta.
+	 *
+	 * @param array<int, mixed> $posts Rows of the export query.
+	 * @return array<int, string> UTC "Y-m-d H:i:s" by post ID. Empty for the first part of a sync.
+	 */
+	private function take_entered_times( array $posts ): array {
+		$entered_at = array();
+
+		foreach ( $posts as $post ) {
+			if ( ! $post instanceof \WP_Post ) {
+				continue;
+			}
+
+			$entered_gmt = get_object_vars( $post )[ self::ENTERED_FIELD ] ?? null;
+
+			if ( null !== $entered_gmt ) {
+				$entered_at[ $post->ID ] = (string) $entered_gmt;
+
+				unset( $post->{self::ENTERED_FIELD} );
+			}
+		}
+
+		return $entered_at;
 	}
 
 	/**
@@ -881,6 +1102,16 @@ final class Export {
 	 * Sets the export query's order, size, `modified_after` condition and,
 	 * for a cursor request, its position. query_records() registers this
 	 * around its own WP_Query only.
+	 *
+	 * For what entered during a sync (query_records()), the order and the
+	 * position are by the log's row of each post instead: the time it
+	 * entered, then its ID. That time is selected with the post, so that the
+	 * next cursor comes from the same read that sorted the rows — looked up
+	 * afterwards, a post that left and entered again in between would carry
+	 * its new, later time into the cursor, and the next page would skip
+	 * everything up to it. The cursor's own time is the lower bound: a start
+	 * cursor has the time the sync began and ID 0, which every post of that
+	 * second sorts after.
 	 *
 	 * `modified_after` matches a post modified at or after it, or one that
 	 * entered the export at or after it (Export_Log). The second half is for
@@ -941,7 +1172,18 @@ final class Export {
 
 		$cursor = $query->get( 'saai_export_cursor' );
 
-		if ( is_array( $cursor ) ) {
+		if ( is_array( $cursor ) && isset( $cursor['entered_gmt'] ) ) {
+			$clauses['join']   .= $wpdb->prepare( " INNER JOIN %i AS saai_export_entered ON saai_export_entered.post_id = {$wpdb->posts}.ID", Export_Log::table_name() );
+			$clauses['fields'] .= ', saai_export_entered.changed_gmt AS ' . self::ENTERED_FIELD;
+			$clauses['orderby'] = "saai_export_entered.changed_gmt ASC, {$wpdb->posts}.ID ASC";
+			$clauses['where']  .= $wpdb->prepare(
+				" AND saai_export_entered.event = %s AND ( saai_export_entered.changed_gmt > %s OR ( saai_export_entered.changed_gmt = %s AND {$wpdb->posts}.ID > %d ) )",
+				Export_Log::EVENT_PUBLISHED,
+				$cursor['entered_gmt'],
+				$cursor['entered_gmt'],
+				$cursor['id']
+			);
+		} elseif ( is_array( $cursor ) ) {
 			$clauses['where'] .= $wpdb->prepare(
 				" AND ( {$wpdb->posts}.post_modified_gmt > %s OR ( {$wpdb->posts}.post_modified_gmt = %s AND {$wpdb->posts}.ID > %d ) )",
 				$cursor['modified_gmt'],
