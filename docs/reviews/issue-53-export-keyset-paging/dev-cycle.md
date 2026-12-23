@@ -5,9 +5,9 @@
 - タスク: Issue #53（無料版）— RAG エクスポートの REST にカーソル（キーセット）ページングを追加し、複数ページの同期中の更新による取りこぼしを無くす。無料版を 1.1.0 に bump
 - 開始: 2026-12-23
 - PR: #128 https://github.com/shinobiashi/saai-knowledge/pull/128
-- 現在のステップ: 6（G2 の応答待ち、Copilot のみ）
+- 現在のステップ: 6（G3 の応答待ち、Copilot のみ）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 1 回 / 未収束
+- Copilot: 依頼 2 回 / 未収束
 - Codex: 依頼 1 回 / 収束（G1 で指摘なし）
 
 ## ログ
@@ -20,3 +20,4 @@
 | 2026-12-23 | 3 | review-loop: R1 は High 2・Medium 4・Low 5（修正 8、backlog 3）、R2 で APPROVE（新規 Low 2、修正 1・backlog 1）。次回の起点は、ユーザー判断で「開始時刻から数分引く」に変更（計画では `Date` ヘッダー） |
 | 2026-12-23 | 4 | push（158f72c、T=2026-12-23T04:02:41Z）、PR #128 作成。E2E 32 件・PHPUnit 697 件 green |
 | 2026-12-23 | 7 | G1: Copilot 5 件（修正 4・保留 1）、Codex 0 件で収束。cae9556 |
+| 2026-12-23 | 7 | G2: Copilot 3 件（誤検知 2・文書化 1）。テスト 2 件を追加、製品コードは変更なし。3272ab9 |
