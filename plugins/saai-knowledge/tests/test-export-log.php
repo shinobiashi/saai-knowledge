@@ -1222,6 +1222,166 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Stores a status as another request would: in the table, while this
+	 * process keeps its own, older copy of the post in the object cache.
+	 *
+	 * @param int                   $post_id Post ID.
+	 * @param array<string, string> $fields  Columns of the posts table.
+	 */
+	private function store_elsewhere( int $post_id, array $fields ): void {
+		global $wpdb;
+
+		$wpdb->update( $wpdb->posts, $fields, array( 'ID' => $post_id ) );
+	}
+
+	/**
+	 * Two requests change one post, and the one that changed it first runs
+	 * its hooks last: the event it brings is older than the row it is about
+	 * to replace. The row has to follow the post as it is stored, not the
+	 * request that happened to write last.
+	 *
+	 * Request A took the post out of the export, request B put it back
+	 * after that, and only then does A's hook run. A's process still holds
+	 * its own copy of the post in the object cache, so the stored post is
+	 * read from the table.
+	 */
+	public function test_a_late_removal_does_not_replace_a_newer_return() {
+		$id        = $this->create_post();
+		$published = get_post( $id );
+
+		wp_update_post(
+			array(
+				'ID'          => $id,
+				'post_status' => 'draft',
+			)
+		);
+
+		$draft = get_post( $id );
+
+		// Request B, in another process.
+		$this->store_elsewhere( $id, array( 'post_status' => 'publish' ) );
+		$this->insert_row( $id, self::gmt(), Export_Log::EVENT_PUBLISHED );
+
+		$this->assertSame( 'draft', get_post_status( $id ), 'This process should still see its own copy.' );
+
+		// Request A's hook, at last.
+		$this->log->handle_post_updated( $id, $draft, $published );
+
+		$this->assertSame( Export_Log::EVENT_PUBLISHED, $this->event( $id ) );
+		$this->assertSame( array(), $this->deleted_ids() );
+	}
+
+	/**
+	 * The other way round, and the one that keeps a withdrawn answer in a
+	 * client: request A published the post, request B took it out after
+	 * that, and A's hook runs last.
+	 */
+	public function test_a_late_return_does_not_replace_a_newer_removal() {
+		$id = $this->create_post( 'saai_kb', array( 'post_status' => 'draft' ) );
+
+		wp_publish_post( $id );
+
+		$published = get_post( $id );
+
+		$this->assertSame( Export_Log::EVENT_PUBLISHED, $this->event( $id ) );
+
+		// Request B, in another process.
+		$this->store_elsewhere( $id, array( 'post_status' => 'draft' ) );
+		$this->insert_row( $id, self::gmt(), Export_Log::EVENT_REMOVED, 'saai_kb' );
+
+		$this->assertSame( 'publish', get_post_status( $id ), 'This process should still see its own copy.' );
+
+		// Request A's hook, at last.
+		$this->log->handle_status_transition( 'publish', 'draft', $published );
+
+		$this->assertSame( Export_Log::EVENT_REMOVED, $this->event( $id ) );
+		$this->assertSame( array( $id ), $this->deleted_ids() );
+	}
+
+	/**
+	 * A post deleted by another request before the hook of the one that
+	 * published it runs: no stored post is a post that is out.
+	 */
+	public function test_a_late_return_of_a_post_deleted_since_is_a_removal() {
+		global $wpdb;
+
+		$id        = $this->create_post();
+		$published = get_post( $id );
+
+		// Request B, in another process.
+		$wpdb->delete( $wpdb->posts, array( 'ID' => $id ) );
+		$this->insert_row( $id, self::gmt(), Export_Log::EVENT_REMOVED );
+
+		$this->assertInstanceOf( WP_Post::class, get_post( $id ), 'This process should still see its own copy.' );
+
+		$this->log->handle_status_transition( 'publish', 'draft', $published );
+
+		$this->assertSame( Export_Log::EVENT_REMOVED, $this->event( $id ) );
+		$this->assertSame( array( $id ), $this->deleted_ids() );
+	}
+
+	/**
+	 * A post that is back in the export is listed under the type it has
+	 * now, whatever type the late hook knew it under.
+	 */
+	public function test_a_post_found_in_the_export_gets_its_stored_type() {
+		$id     = $this->create_post();
+		$before = get_post( $id );
+
+		set_post_type( $id, 'page' );
+
+		$after = get_post( $id );
+
+		// Request B, in another process.
+		$this->store_elsewhere( $id, array( 'post_type' => 'saai_glossary' ) );
+
+		$this->log->handle_post_updated( $id, $after, $before );
+
+		$row = $this->row( $id );
+
+		$this->assertSame( Export_Log::EVENT_PUBLISHED, $row['event'] );
+		$this->assertSame( 'saai_glossary', $row['post_type'] );
+	}
+
+	/**
+	 * The stored post cannot be read: the hook's own event is all there is,
+	 * and it is recorded. Nothing went unrecorded, so the log carries on.
+	 */
+	public function test_a_post_that_cannot_be_read_is_recorded_as_its_hook_says() {
+		global $wpdb;
+
+		$id        = $this->create_post();
+		$published = get_post( $id );
+
+		$this->insert_row( $id, self::gmt( -DAY_IN_SECONDS ), Export_Log::EVENT_REMOVED );
+
+		$failed = 0;
+		$break  = static function ( string $sql ) use ( &$failed, $wpdb ): string {
+			if ( str_contains( $sql, 'post_password' ) && str_contains( $sql, "FROM {$wpdb->posts}" ) ) {
+				++$failed;
+
+				return 'BROKEN';
+			}
+
+			return $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		try {
+			$this->log->handle_status_transition( 'publish', 'draft', $published );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertSame( 1, $failed );
+		$this->assertSame( Export_Log::EVENT_PUBLISHED, $this->event( $id ) );
+		$this->assertTrue( $this->log->is_ready() );
+	}
+
+	/**
 	 * Runs a callback while every write of a row fails.
 	 *
 	 * @param callable $callback What to run.

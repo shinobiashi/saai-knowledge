@@ -134,9 +134,22 @@ final class Export_Log {
 	 * @return bool
 	 */
 	public static function is_exportable( \WP_Post $post ): bool {
-		return in_array( $post->post_type, self::POST_TYPES, true )
-			&& 'publish' === $post->post_status
-			&& '' === (string) $post->post_password;
+		return self::is_exported( (string) $post->post_type, (string) $post->post_status, (string) $post->post_password );
+	}
+
+	/**
+	 * The conditions of is_exportable(), for a post that is not a WP_Post:
+	 * record() reads the three columns from the table.
+	 *
+	 * @param string $post_type     The post's type.
+	 * @param string $post_status   The post's status.
+	 * @param string $post_password The post's password.
+	 * @return bool
+	 */
+	private static function is_exported( string $post_type, string $post_status, string $post_password ): bool {
+		return in_array( $post_type, self::POST_TYPES, true )
+			&& 'publish' === $post_status
+			&& '' === $post_password;
 	}
 
 	/**
@@ -394,9 +407,18 @@ final class Export_Log {
 	/**
 	 * Writes a post's row, replacing the one it had.
 	 *
+	 * The hook that calls this says that the post went in or out, and under
+	 * which type. Which of the two is written is read from the post as it
+	 * is stored at this moment: hooks run some time after the write they
+	 * are about, and another request may have changed the post since. Its
+	 * row is then the newer one, and the event this hook brings would turn
+	 * it back — a public post listed as removed, or a withdrawn one never
+	 * listed. The read is from the table: the object cache holds this
+	 * process's own copy of the post.
+	 *
 	 * @param int    $post_id   Post ID.
-	 * @param string $post_type The post's type.
-	 * @param string $event     EVENT_REMOVED or EVENT_PUBLISHED.
+	 * @param string $post_type The post's type, as the hook knows it.
+	 * @param string $event     EVENT_REMOVED or EVENT_PUBLISHED, as the hook knows it.
 	 */
 	private function record( int $post_id, string $post_type, string $event ): void {
 		if ( ! $this->is_ready() ) {
@@ -409,6 +431,21 @@ final class Export_Log {
 		}
 
 		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the stored post is the point: get_post() answers from this process's cache.
+		$stored = $wpdb->get_row( $wpdb->prepare( "SELECT post_type, post_status, post_password FROM {$wpdb->posts} WHERE ID = %d", $post_id ) );
+
+		if ( is_object( $stored ) && self::is_exported( (string) $stored->post_type, (string) $stored->post_status, (string) $stored->post_password ) ) {
+			$event     = self::EVENT_PUBLISHED;
+			$post_type = (string) $stored->post_type;
+		} elseif ( '' === $wpdb->last_error ) {
+			// Stored and not in the export, or deleted. The type stays the
+			// one the hook gave: the one the client knew the post under.
+			$event = self::EVENT_REMOVED;
+		}
+
+		// A read that failed leaves the hook's own event: the change is
+		// still recorded, so the log goes on.
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the plugin's own table; its rows are never cached, so a write has nothing to invalidate.
 		$written = $wpdb->replace(
