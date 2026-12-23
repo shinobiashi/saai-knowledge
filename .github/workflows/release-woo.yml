@@ -61,8 +61,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # No cache: 'npm', and package-manager-cache: false, because v5 turns
-      # the cache on by itself once package.json has a packageManager field.
+      # No cache: 'npm', and package-manager-cache: false, because setup-node
+      # turns the cache on by itself once package.json names npm in
+      # packageManager or devEngines.packageManager.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
