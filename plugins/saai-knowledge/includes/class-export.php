@@ -48,12 +48,21 @@ final class Export {
 	/**
 	 * Upper bound on how many records the one-shot admin download pulls in a
 	 * single query. A site with more published items than this should use
-	 * the paginated REST endpoint (page/per_page) instead — same "cap
+	 * the paginated REST endpoint (cursor/per_page) instead — same "cap
 	 * instead of posts_per_page => -1" reasoning as Llms_Index::MAX_ITEMS_PER_TYPE.
 	 *
 	 * @var int
 	 */
 	private const MAX_DOWNLOAD_ITEMS = 5000;
+
+	/**
+	 * The response header carrying the next page's cursor. A `format=jsonl`
+	 * body is records only, so this is the only place it can go; json sends
+	 * it too, next to the envelope's own `next_cursor`.
+	 *
+	 * @var string
+	 */
+	private const NEXT_CURSOR_HEADER = 'X-SAAI-Next-Cursor';
 
 	/**
 	 * The admin_post_{action} hook name for the download screen's links.
@@ -120,7 +129,10 @@ final class Export {
 	 */
 	public function register(): void {
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
-		add_filter( 'rest_pre_serve_request', array( $this, 'maybe_serve_jsonl' ), 10, 4 );
+		// After core's rest_send_cors_headers() on this same hook (priority 10,
+		// but added later): the JSONL body must not go out before its headers.
+		add_filter( 'rest_pre_serve_request', array( $this, 'maybe_serve_jsonl' ), 20, 4 );
+		add_filter( 'rest_exposed_cors_headers', array( $this, 'expose_next_cursor_header' ), 10, 2 );
 
 		if ( is_admin() ) {
 			add_action( 'admin_menu', array( $this, 'register_menu' ) );
@@ -160,7 +172,7 @@ final class Export {
 							'validate_callback' => 'rest_validate_request_arg',
 						),
 						'modified_after' => array(
-							'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass back the last updated_at you received to avoid missing a same-second update, and de-duplicate by id.', 'saai-knowledge' ),
+							'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
 							'type'              => 'string',
 							'format'            => 'date-time',
 							'default'           => '',
@@ -189,12 +201,19 @@ final class Export {
 							},
 						),
 						'page'           => array(
-							'description'       => __( 'Page number.', 'saai-knowledge' ),
+							'description'       => __( 'Page number. Content updated while you are paging can shift between pages and be missed: to sync more than one page, use cursor instead.', 'saai-knowledge' ),
 							'type'              => 'integer',
 							'default'           => 1,
 							'minimum'           => 1,
 							'sanitize_callback' => 'absint',
 							'validate_callback' => 'rest_validate_request_arg',
+						),
+						'cursor'         => array(
+							'description'       => __( 'Continue after the previous page: pass the next_cursor (or X-SAAI-Next-Cursor header) of the response you just received, with the other parameters unchanged, until there is none. Treat it as opaque, and use it within one sync only. When set, page is ignored and the response has no page, total_items, or total_pages.', 'saai-knowledge' ),
+							'type'              => 'string',
+							'default'           => '',
+							'sanitize_callback' => 'sanitize_text_field',
+							'validate_callback' => array( $this, 'validate_cursor' ),
 						),
 						'per_page'       => array(
 							'description'       => __( 'Records per page.', 'saai-knowledge' ),
@@ -216,36 +235,144 @@ final class Export {
 	 * REST callback: resolves the request's params, queries matching
 	 * records, and returns a paginated envelope.
 	 *
+	 * A request without a cursor gets the page-numbered envelope plus the
+	 * `next_cursor` to continue from. A request with one gets no page number
+	 * or totals: the query only sees what is left after the cursor, so the
+	 * same keys would silently mean "remaining" instead of "all".
+	 *
 	 * For `format=jsonl`, this same envelope is what maybe_serve_jsonl()
 	 * reads its records back out of; the envelope itself is only actually
 	 * sent to the client for `format=json`.
 	 *
 	 * @param \WP_REST_Request $request Request object.
-	 * @return \WP_REST_Response
+	 * @return \WP_REST_Response|\WP_Error
 	 */
-	public function handle_request( \WP_REST_Request $request ): \WP_REST_Response {
+	public function handle_request( \WP_REST_Request $request ) {
 		$type_keys      = $this->resolve_type_keys( (string) $request->get_param( 'types' ) );
 		$modified_after = (string) $request->get_param( 'modified_after' );
 		$format         = (string) $request->get_param( 'format' );
 		$page           = max( 1, (int) $request->get_param( 'page' ) );
 		$per_page       = (int) $request->get_param( 'per_page' );
 
-		$result = $this->query_records( $type_keys, $modified_after, $page, $per_page, $format );
+		$cursor = $this->parse_cursor( (string) $request->get_param( 'cursor' ) );
 
-		$response = rest_ensure_response(
-			array(
+		$result = $this->query_records( $type_keys, $modified_after, $page, $per_page, $format, $cursor );
+
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+
+		$envelope = array(
+			'per_page'    => $per_page,
+			'next_cursor' => $result['next_cursor'],
+			'records'     => $result['records'],
+		);
+
+		if ( null === $cursor ) {
+			$envelope = array(
 				'page'        => $page,
 				'per_page'    => $per_page,
 				'total_items' => $result['total_items'],
 				'total_pages' => $result['total_pages'],
+				'next_cursor' => $result['next_cursor'],
 				'records'     => $result['records'],
-			)
-		);
+			);
+		}
 
-		$response->header( 'X-WP-Total', (string) $result['total_items'] );
-		$response->header( 'X-WP-TotalPages', (string) $result['total_pages'] );
+		$response = rest_ensure_response( $envelope );
+
+		if ( null === $cursor ) {
+			$response->header( 'X-WP-Total', (string) $result['total_items'] );
+			$response->header( 'X-WP-TotalPages', (string) $result['total_pages'] );
+		}
+
+		if ( null !== $result['next_cursor'] ) {
+			$response->header( self::NEXT_CURSOR_HEADER, $result['next_cursor'] );
+		}
 
 		return $response;
+	}
+
+	/**
+	 * Lets a cross-origin browser client read the next-cursor header, which
+	 * for `format=jsonl` is the only way to get the cursor. Core already does
+	 * the same for X-WP-Total and X-WP-TotalPages.
+	 *
+	 * @param string[]         $headers Response headers exposed to CORS requests.
+	 * @param \WP_REST_Request $request Request object.
+	 * @return string[]
+	 */
+	public function expose_next_cursor_header( array $headers, \WP_REST_Request $request ): array {
+		if ( '/' . self::NAMESPACE_ROUTE . self::ROUTE === $request->get_route() ) {
+			$headers[] = self::NEXT_CURSOR_HEADER;
+		}
+
+		return $headers;
+	}
+
+	/**
+	 * The `cursor` param's validate_callback. An unusable cursor has to be an
+	 * error: ignoring it would restart the sync from the first page.
+	 *
+	 * @param mixed            $value   Raw param value.
+	 * @param \WP_REST_Request $request Request object.
+	 * @param string           $param   Param name.
+	 * @return true|\WP_Error
+	 */
+	public function validate_cursor( $value, \WP_REST_Request $request, string $param ) {
+		$valid = rest_validate_request_arg( $value, $request, $param );
+
+		if ( is_wp_error( $valid ) ) {
+			return $valid;
+		}
+
+		if ( '' !== $value && null === $this->parse_cursor( (string) $value ) ) {
+			return new \WP_Error( 'rest_invalid_param', __( 'cursor must be a next_cursor value returned by this endpoint.', 'saai-knowledge' ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Builds the cursor pointing just after a post: its post_modified_gmt
+	 * digits and its ID, the two columns the export query sorts by.
+	 *
+	 * @param \WP_Post $post The last post of a page.
+	 * @return string
+	 */
+	private function build_cursor( \WP_Post $post ): string {
+		return preg_replace( '/\D/', '', $post->post_modified_gmt ) . '-' . $post->ID;
+	}
+
+	/**
+	 * Parses a cursor built by build_cursor().
+	 *
+	 * The date is checked, not only its shape: MySQL can reject a comparison
+	 * with an impossible date-time, which would turn a bad request into a
+	 * server error. The all-zero date is a value post_modified_gmt can
+	 * really hold, so it stays valid. 18 digits keep the ID within a 64-bit
+	 * integer.
+	 *
+	 * @param string $cursor Raw cursor.
+	 * @return array{modified_gmt: string, id: int}|null Null when empty or malformed.
+	 */
+	private function parse_cursor( string $cursor ): ?array {
+		if ( ! preg_match( '/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-([1-9]\d{0,17})$/D', $cursor, $m ) ) {
+			return null;
+		}
+
+		$is_zero_date = str_starts_with( $cursor, '00000000000000-' );
+		$is_real_date = checkdate( (int) $m[2], (int) $m[3], (int) $m[1] )
+			&& (int) $m[4] < 24 && (int) $m[5] < 60 && (int) $m[6] < 60;
+
+		if ( ! $is_zero_date && ! $is_real_date ) {
+			return null;
+		}
+
+		return array(
+			'modified_gmt' => "{$m[1]}-{$m[2]}-{$m[3]} {$m[4]}:{$m[5]}:{$m[6]}",
+			'id'           => (int) $m[7],
+		);
 	}
 
 	/**
@@ -391,12 +518,14 @@ final class Export {
 	 *
 	 * @param string[] $type_keys      Type keys to include, see post_types(). Empty means no results.
 	 * @param string   $modified_after ISO 8601 date-time, or '' for no lower bound.
-	 * @param int      $page           1-based page number.
+	 * @param int      $page           1-based page number. Ignored when $cursor is set.
 	 * @param int      $per_page       Records per page.
 	 * @param string   $format         'json'/'jsonl' (REST) or 'csv' (admin download) — passed through to the saai_export_record filter.
-	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int}
+	 * @param array    $cursor         Position to continue after, see parse_cursor(), or null to page by number.
+	 * @phpstan-param array{modified_gmt: string, id: int}|null $cursor
+	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int, next_cursor: string|null}|\WP_Error The totals are 0 when $cursor is set.
 	 */
-	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format ): array {
+	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null ) {
 		$type_map      = $this->post_types();
 		$post_type_map = array();
 
@@ -411,22 +540,35 @@ final class Export {
 				'records'     => array(),
 				'total_items' => 0,
 				'total_pages' => 0,
+				'next_cursor' => null,
 			);
 		}
 
+		$per_page   = max( 1, $per_page );
 		$query_args = array(
 			'post_type'           => array_keys( $post_type_map ),
 			'post_status'         => 'publish',
 			'has_password'        => false,
-			'posts_per_page'      => max( 1, $per_page ),
-			'paged'               => max( 1, $page ),
-			// A marker read by order_by_modified_gmt() below — not a real
-			// WP_Query arg — so that filter only ever touches this specific
-			// query, not some unrelated WP_Query that happens to run while
-			// it's registered.
+			// With a cursor, one extra row tells whether anything is left.
+			'posts_per_page'      => null === $cursor ? $per_page : $per_page + 1,
+			'paged'               => null === $cursor ? max( 1, $page ) : 1,
+			// Markers read by the filters added below — not real WP_Query
+			// args — so those filters only ever touch this specific query,
+			// not some unrelated WP_Query that happens to run while they're
+			// registered.
 			'saai_export_query'   => true,
-			'no_found_rows'       => false,
+			'saai_export_cursor'  => $cursor,
+			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
+			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
+			// next_cursor must come from the same read that ordered the rows.
+			// By default core reads the IDs first (or takes them from its
+			// query cache) and each post afterwards, from the object cache if
+			// it can: a post updated in between would then carry its new,
+			// later date into the cursor, and the next page would skip
+			// everything up to it. This and do_not_split_the_query() read
+			// whole rows in one query instead.
+			'cache_results'       => false,
 		);
 
 		if ( '' !== $modified_after ) {
@@ -435,9 +577,9 @@ final class Export {
 			if ( false !== $modified_after_timestamp ) {
 				// Deliberately inclusive ("modified_after" reads as ">=", not
 				// the stricter ">" a caller might expect from the name):
-				// post_modified_gmt is only second-precision, and the common
-				// incremental-sync pattern of "pass back the last updated_at
-				// you received as the next modified_after" would otherwise
+				// post_modified_gmt is only second-precision, and a client
+				// that passes back a time it has already seen (the start of
+				// its previous sync, or the last updated_at it received) would otherwise
 				// permanently drop any other post saved within that exact
 				// same second (a routine bulk-update scenario, not a rare
 				// race) — inclusive=false makes that comparison strict '>',
@@ -486,22 +628,73 @@ final class Export {
 		// an hour apart in true UTC terms — sorting by post_modified alone
 		// can't tell them apart in the correct order, which risks page
 		// results not being monotonically increasing by updated_at
-		// (Copilot review). Priority 20 (rather than the default 10) is a
-		// defensive measure in case some other plugin also filters
-		// posts_orderby at the default priority for an unrelated reason —
-		// this needs to be the final word for this one query.
-		add_filter( 'posts_orderby', array( $this, 'order_by_modified_gmt' ), 20, 2 );
+		// (Copilot review). posts_clauses_request is core's last hook for the
+		// clauses: other plugins sort through the earlier ones, some at a
+		// late priority, and with a cursor any other order loses posts.
+		add_action( 'pre_get_posts', array( $this, 'keep_query_filters' ), PHP_INT_MAX );
+		add_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX, 2 );
+		add_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX, 2 );
+		add_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX, 2 );
+
+		// The rows as the database returned them, before any other plugin's
+		// posts_results/the_posts callback can drop some: judging by what is
+		// left after those would end the sync early.
+		// The error is read here too, before a later query clears it.
+		$rows     = array();
+		$db_error = '';
+		$capture  = static function ( $posts, $query ) use ( &$rows, &$db_error ) {
+			if ( $query->get( 'saai_export_query' ) ) {
+				global $wpdb;
+
+				$rows     = array_values( (array) $posts );
+				$db_error = (string) $wpdb->last_error;
+			}
+
+			return $posts;
+		};
+
+		add_filter( 'posts_results', $capture, PHP_INT_MIN, 2 );
 
 		try {
 			$wp_query = new \WP_Query( $query_args );
 		} finally {
-			remove_filter( 'posts_orderby', array( $this, 'order_by_modified_gmt' ), 20 );
+			remove_action( 'pre_get_posts', array( $this, 'keep_query_filters' ), PHP_INT_MAX );
+			remove_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX );
+			remove_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX );
+			remove_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX );
+			remove_filter( 'posts_results', $capture, PHP_INT_MIN );
 		}
+
+		// Without this, a failed query would look like the end of the sync.
+		if ( '' !== $db_error ) {
+			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+		}
+
+		// Not max_num_pages: core divides by posts_per_page, which another
+		// plugin may have changed.
+		$total_items = (int) $wp_query->found_posts;
+		$total_pages = (int) ceil( $total_items / $per_page );
+
+		$has_more = null === $cursor
+			? max( 1, $page ) < $total_pages
+			: count( $rows ) > $per_page;
+		$last_row = $has_more ? ( $rows[ min( $per_page, count( $rows ) ) - 1 ] ?? null ) : null;
+		$extra_id = null !== $cursor && $has_more ? (int) $rows[ $per_page ]->ID : 0;
+
+		// Another plugin's JOIN can repeat a row: then this post is not extra.
+		if ( $last_row instanceof \WP_Post && $extra_id === $last_row->ID ) {
+			$extra_id = 0;
+		}
+
+		// 'cache_results' => false also turns off core's own term/meta cache
+		// priming, which build_record() needs to avoid querying per post.
+		$posts = $wp_query->posts;
+		update_post_caches( $posts, 'any' );
 
 		$records = array();
 
-		foreach ( $wp_query->posts as $post ) {
-			if ( ! $post instanceof \WP_Post ) {
+		foreach ( $posts as $post ) {
+			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID ) {
 				continue;
 			}
 
@@ -511,36 +704,96 @@ final class Export {
 				continue;
 			}
 
-			$records[] = $this->build_record( $post, $type_key, $format );
+			$records[ $post->ID ] = $this->build_record( $post, $type_key, $format );
 		}
 
 		return array(
-			'records'     => $records,
-			'total_items' => (int) $wp_query->found_posts,
-			'total_pages' => (int) $wp_query->max_num_pages,
+			'records'     => array_values( $records ),
+			'total_items' => $total_items,
+			'total_pages' => $total_pages,
+			'next_cursor' => $last_row instanceof \WP_Post ? $this->build_cursor( $last_row ) : null,
 		);
 	}
 
 	/**
-	 * The `posts_orderby` override query_records() registers around its own
-	 * WP_Query call only (see that method) — sorts by post_modified_gmt (the
-	 * column modified_after/updated_at both actually compare against),
-	 * ASC, with ID ASC as a secondary tiebreaker for two posts sharing the
-	 * exact same modified_gmt second (a real possibility — e.g. both
-	 * untouched since a bulk import).
+	 * Undoes another plugin's suppress_filters on the export query: core
+	 * would then skip export_clauses() and the other filters around it.
 	 *
-	 * @param string    $orderby The ORDER BY clause core built from the query's own 'orderby' arg.
-	 * @param \WP_Query $query   The query being filtered.
-	 * @return string
+	 * @param \WP_Query $query The query about to run.
 	 */
-	public function order_by_modified_gmt( string $orderby, \WP_Query $query ): string {
+	public function keep_query_filters( \WP_Query $query ): void {
+		if ( $query->get( 'saai_export_query' ) ) {
+			$query->set( 'suppress_filters', false );
+		}
+	}
+
+	/**
+	 * Sets the export query's order, size and, for a cursor request, its
+	 * position. query_records() registers this around its own WP_Query only.
+	 *
+	 * Sorts by post_modified_gmt (the column modified_after/updated_at both
+	 * compare against), then by ID, since several posts can share the same
+	 * second (e.g. after a bulk import). The cursor keeps only the rows
+	 * sorting after it. Because it compares positions, not row counts, an
+	 * already exported post that is updated (and so moves to the end) can't
+	 * push an unread one onto a page already served. The LIMIT is set here
+	 * as well because another plugin may have changed posts_per_page, and
+	 * next_cursor is worked out from the requested page size.
+	 *
+	 * @param string[]  $clauses The clauses core built.
+	 * @param \WP_Query $query   The query being filtered.
+	 * @return string[]
+	 */
+	public function export_clauses( $clauses, \WP_Query $query ) {
 		if ( ! $query->get( 'saai_export_query' ) ) {
-			return $orderby;
+			return $clauses;
 		}
 
 		global $wpdb;
 
-		return "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
+		list( $offset, $row_count ) = $query->get( 'saai_export_limit' );
+
+		$clauses['orderby'] = "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
+		$clauses['limits']  = $wpdb->prepare( 'LIMIT %d, %d', $offset, $row_count );
+
+		$cursor = $query->get( 'saai_export_cursor' );
+
+		if ( is_array( $cursor ) ) {
+			$clauses['where'] .= $wpdb->prepare(
+				" AND ( {$wpdb->posts}.post_modified_gmt > %s OR ( {$wpdb->posts}.post_modified_gmt = %s AND {$wpdb->posts}.ID > %d ) )",
+				$cursor['modified_gmt'],
+				$cursor['modified_gmt'],
+				$cursor['id']
+			);
+		}
+
+		return $clauses;
+	}
+
+	/**
+	 * Makes the export query read whole rows at once — see the
+	 * 'cache_results' comment in query_records().
+	 *
+	 * @param bool      $split Whether core would read the IDs first.
+	 * @param \WP_Query $query The query being filtered.
+	 * @return bool
+	 */
+	public function do_not_split_the_query( $split, \WP_Query $query ): bool {
+		return $query->get( 'saai_export_query' ) ? false : (bool) $split;
+	}
+
+	/**
+	 * Undoes another plugin's posts_pre_query short-circuit (a search engine
+	 * or query cache) for the export query: rows that didn't come from its
+	 * own SQL don't follow the cursor, so the sync could lose posts or never
+	 * end.
+	 *
+	 * @param array<int, mixed>|null $posts The rows another plugin supplied, or null.
+	 * @param \WP_Query              $query The query being filtered.
+	 * @return array<int, mixed>|null
+	 */
+	public function read_from_the_database( $posts, \WP_Query $query ) {
+		return $query->get( 'saai_export_query' ) ? null : $posts;
 	}
 
 	/**
@@ -972,6 +1225,10 @@ final class Export {
 				'per_page'    => array( 'type' => 'integer' ),
 				'total_items' => array( 'type' => 'integer' ),
 				'total_pages' => array( 'type' => 'integer' ),
+				'next_cursor' => array(
+					'description' => __( 'The cursor for the next page, or null on the last one.', 'saai-knowledge' ),
+					'type'        => array( 'string', 'null' ),
+				),
 				'records'     => array(
 					'type'  => 'array',
 					'items' => array(
@@ -1058,9 +1315,11 @@ final class Export {
 			<p class="description">
 				<?php
 				printf(
-					/* translators: %s: REST endpoint path. */
-					esc_html__( 'For incremental sync, or a site with more items than this download covers, use the REST endpoint (%s) with the page/per_page and modified_after parameters instead.', 'saai-knowledge' ),
-					'<code>/wp-json/' . esc_html( self::NAMESPACE_ROUTE . self::ROUTE ) . '</code>'
+					/* translators: 1: REST endpoint path, 2: the name of the paging parameter, 3: the name of the date parameter. */
+					esc_html__( 'For incremental sync, or a site with more items than this download covers, use the REST endpoint (%1$s) with the %2$s and %3$s parameters instead.', 'saai-knowledge' ),
+					'<code>/wp-json/' . esc_html( self::NAMESPACE_ROUTE . self::ROUTE ) . '</code>',
+					'<code>cursor</code>',
+					'<code>modified_after</code>'
 				);
 				?>
 			</p>
@@ -1093,7 +1352,7 @@ final class Export {
 	 * with more published items than that gets a silently truncated file
 	 * unless it notices the `X-SAAI-Export-Truncated` response header (see
 	 * below); render_page()'s own copy points such a site at the REST
-	 * endpoint's page/per_page pagination instead (Copilot review: the
+	 * endpoint's cursor pagination instead (Copilot review: the
 	 * docblock previously claimed "every" record unconditionally).
 	 */
 	public function handle_download(): void {
@@ -1121,6 +1380,10 @@ final class Export {
 		}
 
 		$result = $this->query_records( array_keys( $this->post_types() ), '', 1, self::MAX_DOWNLOAD_ITEMS, $format );
+
+		if ( is_wp_error( $result ) ) {
+			wp_die( esc_html( $result->get_error_message() ), '', array( 'response' => 500 ) );
+		}
 
 		nocache_headers();
 		header( 'X-Content-Type-Options: nosniff' );
