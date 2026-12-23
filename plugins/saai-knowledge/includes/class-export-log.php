@@ -494,9 +494,10 @@ final class Export_Log {
 	/**
 	 * The posts that left the export, oldest first.
 	 *
-	 * The query is the same for every request: an absent lower bound or
-	 * cursor becomes the earliest date, and the list of types is padded to
-	 * its full length with a type it already contains.
+	 * The query is the same for every request: an absent cursor becomes the
+	 * earliest date, and the list of types is padded to its full length with
+	 * a type it already contains. The lower bound is the later of the one
+	 * asked for and the start of the retention.
 	 *
 	 * @param string[] $post_types Post types to include, from POST_TYPES. Empty means no rows.
 	 * @param string   $after_gmt  UTC "Y-m-d H:i:s" lower bound, inclusive, or '' for none.
@@ -518,8 +519,12 @@ final class Export_Log {
 			return array();
 		}
 
+		// Never further back than the retention, whatever was asked for: the
+		// expired rows are deleted when a row is written, and a site that
+		// publishes and withdraws nothing for months writes none. They would
+		// stay on this public route for as long.
 		$post_types = array_pad( $post_types, count( self::POST_TYPES ), $post_types[0] );
-		$after_gmt  = '' === $after_gmt ? self::EARLIEST : $after_gmt;
+		$after_gmt  = max( $after_gmt, self::retention_start() );
 		$cursor_gmt = null === $cursor ? self::EARLIEST : $cursor['modified_gmt'];
 		$cursor_id  = null === $cursor ? 0 : $cursor['id'];
 

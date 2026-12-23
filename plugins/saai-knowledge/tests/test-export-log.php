@@ -127,6 +127,17 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A UTC date a number of days ago: the rows of the list tests have to be
+	 * younger than the retention on whatever day the tests run.
+	 *
+	 * @param int $days_ago Days before today.
+	 * @return string "Y-m-d".
+	 */
+	private static function day( int $days_ago ): string {
+		return gmdate( 'Y-m-d', time() - $days_ago * DAY_IN_SECONDS );
+	}
+
+	/**
 	 * Reads a post's row.
 	 *
 	 * @param int $post_id Post ID.
@@ -691,8 +702,10 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$republished = $this->create_post( 'saai_kb' );
 		$this->create_post( 'saai_glossary' );
 
+		$day = self::day( 5 );
+
 		wp_trash_post( $trashed );
-		$this->set_changed( $trashed, '2026-03-04 05:06:07' );
+		$this->set_changed( $trashed, "{$day} 05:06:07" );
 
 		wp_trash_post( $republished );
 		wp_untrash_post( $republished );
@@ -710,7 +723,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 				array(
 					'id'         => $trashed,
 					'type'       => 'faq',
-					'deleted_at' => '2026-03-04T05:06:07Z',
+					'deleted_at' => "{$day}T05:06:07Z",
 				),
 			),
 			$data['deleted']
@@ -722,9 +735,9 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * `types` narrows the list the way it narrows the export.
 	 */
 	public function test_deleted_filters_by_types() {
-		$this->insert_row( 11, '2026-03-01 00:00:00', Export_Log::EVENT_REMOVED, 'saai_faq' );
-		$this->insert_row( 12, '2026-03-02 00:00:00', Export_Log::EVENT_REMOVED, 'saai_kb' );
-		$this->insert_row( 13, '2026-03-03 00:00:00', Export_Log::EVENT_REMOVED, 'saai_glossary' );
+		$this->insert_row( 11, self::day( 5 ) . ' 00:00:00', Export_Log::EVENT_REMOVED, 'saai_faq' );
+		$this->insert_row( 12, self::day( 4 ) . ' 00:00:00', Export_Log::EVENT_REMOVED, 'saai_kb' );
+		$this->insert_row( 13, self::day( 3 ) . ' 00:00:00', Export_Log::EVENT_REMOVED, 'saai_glossary' );
 
 		$this->assertSame( array( 11, 12, 13 ), $this->deleted_ids() );
 		$this->assertSame( array( 12 ), $this->deleted_ids( array( 'types' => 'kb' ) ) );
@@ -741,17 +754,19 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * timezone is, like the export's.
 	 */
 	public function test_deleted_modified_after_is_inclusive_and_in_utc() {
-		$this->insert_row( 21, '2026-06-01 02:59:59' );
-		$this->insert_row( 22, '2026-06-01 03:00:00' );
-		$this->insert_row( 23, '2026-06-01 03:00:01' );
+		$day = self::day( 5 );
+
+		$this->insert_row( 21, "{$day} 02:59:59" );
+		$this->insert_row( 22, "{$day} 03:00:00" );
+		$this->insert_row( 23, "{$day} 03:00:01" );
 
 		$previous_timezone = get_option( 'timezone_string' );
 		update_option( 'timezone_string', 'Asia/Tokyo' );
 
 		try {
-			$from_utc    = $this->deleted_ids( array( 'modified_after' => '2026-06-01T03:00:00Z' ) );
-			$from_offset = $this->deleted_ids( array( 'modified_after' => '2026-06-01T12:00:00+09:00' ) );
-			$later       = $this->deleted_ids( array( 'modified_after' => '2026-06-01T03:00:01Z' ) );
+			$from_utc    = $this->deleted_ids( array( 'modified_after' => "{$day}T03:00:00Z" ) );
+			$from_offset = $this->deleted_ids( array( 'modified_after' => "{$day}T12:00:00+09:00" ) );
+			$later       = $this->deleted_ids( array( 'modified_after' => "{$day}T03:00:01Z" ) );
 		} finally {
 			update_option( 'timezone_string', $previous_timezone );
 		}
@@ -768,13 +783,16 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * to tell them apart by ID, and the walk must end.
 	 */
 	public function test_deleted_cursor_walks_rows_of_the_same_second() {
-		$this->insert_row( 35, '2026-06-01 00:00:00' );
-		$this->insert_row( 31, '2026-06-02 00:00:00' );
-		$this->insert_row( 34, '2026-06-02 00:00:00' );
-		$this->insert_row( 32, '2026-06-02 00:00:00' );
-		$this->insert_row( 33, '2026-06-03 00:00:00' );
+		$first  = self::day( 5 );
+		$second = self::day( 4 );
+
+		$this->insert_row( 35, "{$first} 00:00:00" );
+		$this->insert_row( 31, "{$second} 00:00:00" );
+		$this->insert_row( 34, "{$second} 00:00:00" );
+		$this->insert_row( 32, "{$second} 00:00:00" );
+		$this->insert_row( 33, self::day( 3 ) . ' 00:00:00' );
 		// A published row in between is not part of the list.
-		$this->insert_row( 36, '2026-06-02 00:00:00', Export_Log::EVENT_PUBLISHED );
+		$this->insert_row( 36, "{$second} 00:00:00", Export_Log::EVENT_PUBLISHED );
 
 		$params = array( 'per_page' => 2 );
 		$ids    = array();
@@ -801,8 +819,8 @@ class Test_Export_Log extends WP_UnitTestCase {
 			array( 34, 33 ),
 			$this->deleted_ids(
 				array(
-					'cursor'         => '20260602000000-32',
-					'modified_after' => '2026-06-02T00:00:00Z',
+					'cursor'         => str_replace( '-', '', $second ) . '000000-32',
+					'modified_after' => "{$second}T00:00:00Z",
 				)
 			)
 		);
@@ -836,9 +854,12 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * complete_since in headers a cross-origin client may read.
 	 */
 	public function test_deleted_jsonl_is_one_row_per_line_with_headers() {
-		$this->insert_row( 41, '2026-06-01 00:00:00', Export_Log::EVENT_REMOVED, 'saai_kb' );
-		$this->insert_row( 42, '2026-06-02 00:00:00' );
-		$this->insert_row( 43, '2026-06-03 00:00:00' );
+		$first  = self::day( 5 );
+		$second = self::day( 4 );
+
+		$this->insert_row( 41, "{$first} 00:00:00", Export_Log::EVENT_REMOVED, 'saai_kb' );
+		$this->insert_row( 42, "{$second} 00:00:00" );
+		$this->insert_row( 43, self::day( 3 ) . ' 00:00:00' );
 
 		$request  = $this->deleted_request(
 			array(
@@ -854,13 +875,13 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 		$this->assertTrue( $served );
 		$this->assertSame(
-			'{"id":41,"type":"kb","deleted_at":"2026-06-01T00:00:00Z"}' . "\n" . '{"id":42,"type":"faq","deleted_at":"2026-06-02T00:00:00Z"}' . "\n",
+			'{"id":41,"type":"kb","deleted_at":"' . $first . 'T00:00:00Z"}' . "\n" . '{"id":42,"type":"faq","deleted_at":"' . $second . 'T00:00:00Z"}' . "\n",
 			$body
 		);
 
 		$headers = $response->get_headers();
 
-		$this->assertSame( '20260602000000-42', $headers['X-SAAI-Next-Cursor'] );
+		$this->assertSame( str_replace( '-', '', $second ) . '000000-42', $headers['X-SAAI-Next-Cursor'] );
 		$this->assertSame( $response->get_data()['complete_since'], $headers['X-SAAI-Complete-Since'] );
 		// UTC, and marked as such: a client compares it with a time of its own.
 		$this->assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $headers['X-SAAI-Complete-Since'] );
@@ -885,7 +906,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * core to serve as JSON.
 	 */
 	public function test_deleted_jsonl_serves_no_body_for_head_or_errors() {
-		$this->insert_row( 51, '2026-06-01 00:00:00' );
+		$this->insert_row( 51, self::day( 5 ) . ' 00:00:00' );
 
 		$head     = $this->deleted_request( array( 'format' => 'jsonl' ), 'HEAD' );
 		$response = $this->server->dispatch( $head );
@@ -952,16 +973,59 @@ class Test_Export_Log extends WP_UnitTestCase {
 	public function test_times_are_utc_whatever_the_site_timezone() {
 		update_option( 'timezone_string', 'America/New_York' );
 
-		// 02:30 on the day New York's clocks go from 02:00 straight to 03:00.
-		$this->insert_row( 81, '2027-03-14 02:30:00' );
-		update_option( Export_Log::SINCE_OPTION, '2027-03-14 02:30:00' );
+		// 02:30 on the day New York's clocks go from 02:00 straight to 03:00:
+		// the second Sunday of March. Next year's, so that the row is never
+		// older than the retention.
+		$day = gmdate( 'Y-m-d', strtotime( 'second sunday of march ' . ( (int) gmdate( 'Y' ) + 1 ) . ' UTC' ) );
+
+		$this->assertSame( '03:30', ( new DateTimeImmutable( "{$day} 02:30:00", new DateTimeZone( 'America/New_York' ) ) )->format( 'H:i' ), 'New York should skip this time.' );
+
+		$this->insert_row( 81, "{$day} 02:30:00" );
+		update_option( Export_Log::SINCE_OPTION, "{$day} 02:30:00" );
 
 		$response = $this->deleted();
 		$data     = $response->get_data();
 
-		$this->assertSame( '2027-03-14T02:30:00Z', $data['deleted'][0]['deleted_at'] );
-		$this->assertSame( '2027-03-14T02:30:00Z', $data['complete_since'] );
-		$this->assertSame( '2027-03-14T02:30:00Z', $response->get_headers()['X-SAAI-Complete-Since'] );
+		$this->assertSame( "{$day}T02:30:00Z", $data['deleted'][0]['deleted_at'] );
+		$this->assertSame( "{$day}T02:30:00Z", $data['complete_since'] );
+		$this->assertSame( "{$day}T02:30:00Z", $response->get_headers()['X-SAAI-Complete-Since'] );
+	}
+
+	/**
+	 * Expired rows are deleted when a row is written, and a site where no
+	 * post is published or withdrawn for months writes none. The list must
+	 * not go back further than the retention all the same: the route is
+	 * public, and 90 days is what it says it keeps.
+	 */
+	public function test_expired_rows_are_not_listed_while_they_wait_to_be_deleted() {
+		$expired = self::gmt( -( Export_Log::RETENTION_DAYS + 1 ) * DAY_IN_SECONDS );
+
+		$this->insert_row( 71, $expired );
+		$this->insert_row( 72, $expired, Export_Log::EVENT_REMOVED, 'saai_kb' );
+		$this->insert_row( 73, self::gmt( -( Export_Log::RETENTION_DAYS - 1 ) * DAY_IN_SECONDS ) );
+		$this->insert_row( 74, self::gmt( -DAY_IN_SECONDS ) );
+
+		$this->assertSame( array( 73, 74 ), $this->deleted_ids() );
+		$this->assertSame( array( 73, 74 ), $this->deleted_ids( array( 'modified_after' => '2000-01-01T00:00:00Z' ) ) );
+		$this->assertSame( array(), $this->deleted_ids( array( 'types' => 'kb' ) ) );
+		$this->assertSame( array( 74 ), $this->deleted_ids( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', time() - 2 * DAY_IN_SECONDS ) ) ) );
+
+		// Page by page as well.
+		$first = $this->deleted( array( 'per_page' => 1 ) )->get_data();
+
+		$this->assertSame( array( 73 ), wp_list_pluck( $first['deleted'], 'id' ) );
+		$this->assertSame(
+			array( 74 ),
+			$this->deleted_ids(
+				array(
+					'per_page' => 1,
+					'cursor'   => $first['next_cursor'],
+				)
+			)
+		);
+
+		// Still there: reading is not what deletes them.
+		$this->assertNotNull( $this->row( 71 ) );
 	}
 
 	/**
@@ -977,7 +1041,9 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$this->insert_row( 63, self::gmt( -( Export_Log::RETENTION_DAYS + 1 ) * DAY_IN_SECONDS ), Export_Log::EVENT_PUBLISHED );
 
 		// Reading never deletes.
-		$this->assertSame( array( 61, 62 ), $this->deleted_ids() );
+		$this->assertSame( array( 62 ), $this->deleted_ids() );
+		$this->assertNotNull( $this->row( 61 ) );
+		$this->assertNotNull( $this->row( 63 ) );
 
 		$this->log->handle_status_transition( 'publish', 'draft', $post );
 
@@ -1118,7 +1184,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$since = self::gmt( -10 * DAY_IN_SECONDS );
 
 		update_option( Export_Log::SINCE_OPTION, $since );
-		$this->insert_row( 71, '2026-06-01 00:00:00' );
+		$this->insert_row( 71, self::day( 5 ) . ' 00:00:00' );
 
 		$break = static function ( string $sql ): string {
 			return str_contains( $sql, 'SELECT post_id, post_type, changed_gmt' ) ? 'SELECT broken FROM' : $sql;
