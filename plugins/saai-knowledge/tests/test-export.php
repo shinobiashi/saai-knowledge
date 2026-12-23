@@ -628,6 +628,115 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Other plugins changing the query must not make a cursor sync lose or
+	 * repeat posts.
+	 *
+	 * @dataProvider data_query_changes
+	 *
+	 * @param string   $hook     Hook the other plugin uses.
+	 * @param callable $callback Its callback.
+	 * @param int      $priority Its priority.
+	 * @param int      $per_page Page size of the sync.
+	 */
+	public function test_cursor_survives_other_plugins_changing_the_query( string $hook, callable $callback, int $priority, int $per_page ) {
+		global $wpdb;
+
+		$ids = array();
+
+		foreach ( array( '-5 days', '-4 days', '-3 days', '-2 days' ) as $i => $when ) {
+			$id = $this->create_post( 'saai_faq', $when );
+			$wpdb->update( $wpdb->posts, array( 'menu_order' => 9 - $i ), array( 'ID' => $id ) );
+			$this->set_modified( $id, $when );
+			$ids[] = $id;
+		}
+
+		add_filter( $hook, $callback, $priority );
+		$walked = $this->walk( array( 'per_page' => $per_page ) );
+		remove_filter( $hook, $callback, $priority );
+
+		$this->assertSame( $ids, $walked );
+	}
+
+	/**
+	 * Query changes seen in other plugins.
+	 *
+	 * @return array<string, array{0: string, 1: callable, 2: int, 3: int}>
+	 */
+	public function data_query_changes(): array {
+		return array(
+			'late posts_orderby'  => array(
+				'posts_orderby',
+				static function ( $orderby ) {
+					return "{$GLOBALS['wpdb']->posts}.menu_order, " . $orderby;
+				},
+				99,
+				1,
+			),
+			'posts_clauses order' => array(
+				'posts_clauses',
+				static function ( $clauses ) {
+					$clauses['orderby'] = "{$GLOBALS['wpdb']->posts}.menu_order ASC";
+
+					return $clauses;
+				},
+				10,
+				1,
+			),
+			'smaller page size'   => array(
+				'pre_get_posts',
+				static function ( $query ) {
+					$query->set( 'posts_per_page', 1 );
+				},
+				10,
+				2,
+			),
+			'repeated rows'       => array(
+				'posts_join',
+				static function ( $join ) {
+					return $join . ' CROSS JOIN ( SELECT 1 AS n UNION ALL SELECT 2 ) AS saai_twice';
+				},
+				10,
+				1,
+			),
+		);
+	}
+
+	/**
+	 * A failed query must be an error: an empty page without a next_cursor
+	 * would tell the client that the sync is complete.
+	 */
+	public function test_failed_query_is_an_error_not_the_end_of_the_sync() {
+		global $wpdb;
+
+		$this->create_post( 'saai_faq', 'One' );
+		$this->create_post( 'saai_faq', 'Two' );
+
+		$cursor = $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'];
+		$break  = static function ( string $sql ): string {
+			return str_contains( $sql, 'post_modified_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$responses = array(
+			$this->export( array( 'per_page' => 1 ) ),
+			$this->export(
+				array(
+					'per_page' => 1,
+					'cursor'   => $cursor,
+				)
+			),
+		);
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $suppressed );
+
+		foreach ( $responses as $response ) {
+			$this->assertSame( 500, $response->get_status() );
+			$this->assertSame( 'saai_export_query_failed', $response->get_data()['code'] );
+		}
+	}
+
+	/**
 	 * The cursor must come from the row the query sorted, not from a cached
 	 * copy of the post: a date later than the sorted one would jump over
 	 * unread posts.
@@ -698,8 +807,11 @@ class Test_Export extends WP_UnitTestCase {
 		$route = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
 		$other = new WP_REST_Request( 'GET', '/wp/v2/posts' );
 
-		$this->assertSame( array( 'Link', 'X-SAAI-Next-Cursor' ), $this->export->expose_next_cursor_header( array( 'Link' ), $route ) );
-		$this->assertSame( array( 'Link' ), $this->export->expose_next_cursor_header( array( 'Link' ), $other ) );
+		remove_all_filters( 'rest_exposed_cors_headers' );
+		( new Export() )->register();
+
+		$this->assertSame( array( 'Link', 'X-SAAI-Next-Cursor' ), apply_filters( 'rest_exposed_cors_headers', array( 'Link' ), $route ) );
+		$this->assertSame( array( 'Link' ), apply_filters( 'rest_exposed_cors_headers', array( 'Link' ), $other ) );
 	}
 
 	/**

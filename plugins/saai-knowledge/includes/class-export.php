@@ -172,7 +172,7 @@ final class Export {
 							'validate_callback' => 'rest_validate_request_arg',
 						),
 						'modified_after' => array(
-							'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, by this server\'s clock (the Date header of its first response), and de-duplicate by id.', 'saai-knowledge' ),
+							'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
 							'type'              => 'string',
 							'format'            => 'date-time',
 							'default'           => '',
@@ -245,9 +245,9 @@ final class Export {
 	 * sent to the client for `format=json`.
 	 *
 	 * @param \WP_REST_Request $request Request object.
-	 * @return \WP_REST_Response
+	 * @return \WP_REST_Response|\WP_Error
 	 */
-	public function handle_request( \WP_REST_Request $request ): \WP_REST_Response {
+	public function handle_request( \WP_REST_Request $request ) {
 		$type_keys      = $this->resolve_type_keys( (string) $request->get_param( 'types' ) );
 		$modified_after = (string) $request->get_param( 'modified_after' );
 		$format         = (string) $request->get_param( 'format' );
@@ -257,6 +257,10 @@ final class Export {
 		$cursor = $this->parse_cursor( (string) $request->get_param( 'cursor' ) );
 
 		$result = $this->query_records( $type_keys, $modified_after, $page, $per_page, $format, $cursor );
+
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
 
 		$envelope = array(
 			'per_page'    => $per_page,
@@ -343,9 +347,9 @@ final class Export {
 	/**
 	 * Parses a cursor built by build_cursor().
 	 *
-	 * The date is checked, not only its shape: MySQL rejects a comparison
-	 * with an impossible date-time, and the failed query would look like the
-	 * end of the sync. The all-zero date is a value post_modified_gmt can
+	 * The date is checked, not only its shape: MySQL can reject a comparison
+	 * with an impossible date-time, which would turn a bad request into a
+	 * server error. The all-zero date is a value post_modified_gmt can
 	 * really hold, so it stays valid. 18 digits keep the ID within a 64-bit
 	 * integer.
 	 *
@@ -519,9 +523,9 @@ final class Export {
 	 * @param string   $format         'json'/'jsonl' (REST) or 'csv' (admin download) — passed through to the saai_export_record filter.
 	 * @param array    $cursor         Position to continue after, see parse_cursor(), or null to page by number.
 	 * @phpstan-param array{modified_gmt: string, id: int}|null $cursor
-	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int, next_cursor: string|null} The totals are 0 when $cursor is set.
+	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int, next_cursor: string|null}|\WP_Error The totals are 0 when $cursor is set.
 	 */
-	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null ): array {
+	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null ) {
 		$type_map      = $this->post_types();
 		$post_type_map = array();
 
@@ -554,6 +558,7 @@ final class Export {
 			// registered.
 			'saai_export_query'   => true,
 			'saai_export_cursor'  => $cursor,
+			'saai_export_limit'   => $per_page + 1,
 			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
 			// next_cursor must come from the same read that ordered the rows.
@@ -623,21 +628,24 @@ final class Export {
 		// an hour apart in true UTC terms — sorting by post_modified alone
 		// can't tell them apart in the correct order, which risks page
 		// results not being monotonically increasing by updated_at
-		// (Copilot review). Priority 20 (rather than the default 10) is a
-		// defensive measure in case some other plugin also filters
-		// posts_orderby at the default priority for an unrelated reason —
-		// this needs to be the final word for this one query.
-		add_filter( 'posts_orderby', array( $this, 'order_by_modified_gmt' ), 20, 2 );
-		add_filter( 'posts_where', array( $this, 'where_after_cursor' ), 20, 2 );
+		// (Copilot review). posts_clauses at the last priority, because other
+		// plugins sort through this hook, or through posts_orderby at a late
+		// priority: with a cursor, any other order loses posts.
+		add_filter( 'posts_clauses', array( $this, 'export_clauses' ), PHP_INT_MAX, 2 );
 		add_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), 20, 2 );
 
 		// The rows as the database returned them, before any other plugin's
 		// posts_results/the_posts callback can drop some: judging by what is
 		// left after those would end the sync early.
-		$rows    = array();
-		$capture = static function ( $posts, $query ) use ( &$rows ) {
+		// The error is read here too, before a later query clears it.
+		$rows     = array();
+		$db_error = '';
+		$capture  = static function ( $posts, $query ) use ( &$rows, &$db_error ) {
 			if ( $query->get( 'saai_export_query' ) ) {
-				$rows = array_values( (array) $posts );
+				global $wpdb;
+
+				$rows     = array_values( (array) $posts );
+				$db_error = (string) $wpdb->last_error;
 			}
 
 			return $posts;
@@ -648,17 +656,26 @@ final class Export {
 		try {
 			$wp_query = new \WP_Query( $query_args );
 		} finally {
-			remove_filter( 'posts_orderby', array( $this, 'order_by_modified_gmt' ), 20 );
-			remove_filter( 'posts_where', array( $this, 'where_after_cursor' ), 20 );
+			remove_filter( 'posts_clauses', array( $this, 'export_clauses' ), PHP_INT_MAX );
 			remove_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), 20 );
 			remove_filter( 'posts_results', $capture, PHP_INT_MIN );
+		}
+
+		// Without this, a failed query would look like the end of the sync.
+		if ( '' !== $db_error ) {
+			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
 		}
 
 		$has_more = null === $cursor
 			? max( 1, $page ) < (int) $wp_query->max_num_pages
 			: count( $rows ) > $per_page;
-		$extra_id = null !== $cursor && $has_more ? (int) $rows[ $per_page ]->ID : 0;
 		$last_row = $has_more ? ( $rows[ min( $per_page, count( $rows ) ) - 1 ] ?? null ) : null;
+		$extra_id = null !== $cursor && $has_more ? (int) $rows[ $per_page ]->ID : 0;
+
+		// Another plugin's JOIN can repeat a row: then this post is not extra.
+		if ( $last_row instanceof \WP_Post && $extra_id === $last_row->ID ) {
+			$extra_id = 0;
+		}
 
 		// 'cache_results' => false also turns off core's own term/meta cache
 		// priming, which build_record() needs to avoid querying per post.
@@ -668,7 +685,7 @@ final class Export {
 		$records = array();
 
 		foreach ( $posts as $post ) {
-			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID ) {
+			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID || isset( $records[ $post->ID ] ) ) {
 				continue;
 			}
 
@@ -678,11 +695,11 @@ final class Export {
 				continue;
 			}
 
-			$records[] = $this->build_record( $post, $type_key, $format );
+			$records[ $post->ID ] = $this->build_record( $post, $type_key, $format );
 		}
 
 		return array(
-			'records'     => $records,
+			'records'     => array_values( $records ),
 			'total_items' => (int) $wp_query->found_posts,
 			'total_pages' => (int) $wp_query->max_num_pages,
 			'next_cursor' => $last_row instanceof \WP_Post ? $this->build_cursor( $last_row ) : null,
@@ -690,30 +707,44 @@ final class Export {
 	}
 
 	/**
-	 * The `posts_where` counterpart of order_by_modified_gmt(): keeps only
-	 * the rows sorting after the cursor. Because it compares positions, not
-	 * row counts, an already exported post that is updated (and so moves to
-	 * the end) can't push an unread one onto a page already served.
+	 * Sets the export query's order and, for a cursor request, its position
+	 * and size. query_records() registers this around its own WP_Query only.
 	 *
-	 * @param string    $where The WHERE clause core built.
-	 * @param \WP_Query $query The query being filtered.
-	 * @return string
+	 * Sorts by post_modified_gmt (the column modified_after/updated_at both
+	 * compare against), then by ID, since several posts can share the same
+	 * second (e.g. after a bulk import). The cursor keeps only the rows
+	 * sorting after it. Because it compares positions, not row counts, an
+	 * already exported post that is updated (and so moves to the end) can't
+	 * push an unread one onto a page already served. The LIMIT is set here
+	 * as well because another plugin may have changed posts_per_page, and
+	 * the row count is what tells whether there is a next page.
+	 *
+	 * @param string[]  $clauses The clauses core built.
+	 * @param \WP_Query $query   The query being filtered.
+	 * @return string[]
 	 */
-	public function where_after_cursor( string $where, \WP_Query $query ): string {
-		$cursor = $query->get( 'saai_export_cursor' );
-
-		if ( ! $query->get( 'saai_export_query' ) || ! is_array( $cursor ) ) {
-			return $where;
+	public function export_clauses( $clauses, \WP_Query $query ) {
+		if ( ! $query->get( 'saai_export_query' ) ) {
+			return $clauses;
 		}
 
 		global $wpdb;
 
-		return $where . $wpdb->prepare(
-			" AND ( {$wpdb->posts}.post_modified_gmt > %s OR ( {$wpdb->posts}.post_modified_gmt = %s AND {$wpdb->posts}.ID > %d ) )",
-			$cursor['modified_gmt'],
-			$cursor['modified_gmt'],
-			$cursor['id']
-		);
+		$clauses['orderby'] = "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
+
+		$cursor = $query->get( 'saai_export_cursor' );
+
+		if ( is_array( $cursor ) ) {
+			$clauses['where'] .= $wpdb->prepare(
+				" AND ( {$wpdb->posts}.post_modified_gmt > %s OR ( {$wpdb->posts}.post_modified_gmt = %s AND {$wpdb->posts}.ID > %d ) )",
+				$cursor['modified_gmt'],
+				$cursor['modified_gmt'],
+				$cursor['id']
+			);
+			$clauses['limits'] = $wpdb->prepare( 'LIMIT %d', $query->get( 'saai_export_limit' ) );
+		}
+
+		return $clauses;
 	}
 
 	/**
@@ -726,28 +757,6 @@ final class Export {
 	 */
 	public function do_not_split_the_query( $split, \WP_Query $query ): bool {
 		return $query->get( 'saai_export_query' ) ? false : (bool) $split;
-	}
-
-	/**
-	 * The `posts_orderby` override query_records() registers around its own
-	 * WP_Query call only (see that method) — sorts by post_modified_gmt (the
-	 * column modified_after/updated_at both actually compare against),
-	 * ASC, with ID ASC as a secondary tiebreaker for two posts sharing the
-	 * exact same modified_gmt second (a real possibility — e.g. both
-	 * untouched since a bulk import).
-	 *
-	 * @param string    $orderby The ORDER BY clause core built from the query's own 'orderby' arg.
-	 * @param \WP_Query $query   The query being filtered.
-	 * @return string
-	 */
-	public function order_by_modified_gmt( string $orderby, \WP_Query $query ): string {
-		if ( ! $query->get( 'saai_export_query' ) ) {
-			return $orderby;
-		}
-
-		global $wpdb;
-
-		return "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
 	}
 
 	/**
@@ -1334,6 +1343,10 @@ final class Export {
 		}
 
 		$result = $this->query_records( array_keys( $this->post_types() ), '', 1, self::MAX_DOWNLOAD_ITEMS, $format );
+
+		if ( is_wp_error( $result ) ) {
+			wp_die( esc_html( $result->get_error_message() ), '', array( 'response' => 500 ) );
+		}
 
 		nocache_headers();
 		header( 'X-Content-Type-Options: nosniff' );
