@@ -682,6 +682,33 @@ class Test_Export extends WP_UnitTestCase {
 				10,
 				1,
 			),
+			'last clauses hook'   => array(
+				'posts_clauses_request',
+				static function ( $clauses ) {
+					$clauses['orderby'] = "{$GLOBALS['wpdb']->posts}.menu_order ASC";
+					$clauses['limits']  = 'LIMIT 1';
+
+					return $clauses;
+				},
+				10,
+				2,
+			),
+			'supplied rows'       => array(
+				'posts_pre_query',
+				static function () {
+					return array();
+				},
+				99,
+				1,
+			),
+			'larger page size'    => array(
+				'pre_get_posts',
+				static function ( $query ) {
+					$query->set( 'posts_per_page', 50 );
+				},
+				10,
+				1,
+			),
 			'smaller page size'   => array(
 				'pre_get_posts',
 				static function ( $query ) {
@@ -758,7 +785,12 @@ class Test_Export extends WP_UnitTestCase {
 		$cached['post_modified_gmt'] = gmdate( 'Y-m-d H:i:s' );
 		wp_cache_set( $ids[0], (object) $cached, 'posts' );
 
-		$this->assertSame( $ids, $this->walk( array( 'per_page' => 1 ) ) );
+		// Another plugin asking for core's IDs-first read must not bring it back.
+		add_filter( 'split_the_query', '__return_true', 99 );
+		$walked = $this->walk( array( 'per_page' => 1 ) );
+		remove_filter( 'split_the_query', '__return_true', 99 );
+
+		$this->assertSame( $ids, $walked );
 	}
 
 	/**

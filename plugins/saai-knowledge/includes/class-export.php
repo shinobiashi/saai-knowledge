@@ -558,7 +558,7 @@ final class Export {
 			// registered.
 			'saai_export_query'   => true,
 			'saai_export_cursor'  => $cursor,
-			'saai_export_limit'   => $per_page + 1,
+			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
 			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
 			// next_cursor must come from the same read that ordered the rows.
@@ -628,11 +628,12 @@ final class Export {
 		// an hour apart in true UTC terms — sorting by post_modified alone
 		// can't tell them apart in the correct order, which risks page
 		// results not being monotonically increasing by updated_at
-		// (Copilot review). posts_clauses at the last priority, because other
-		// plugins sort through this hook, or through posts_orderby at a late
-		// priority: with a cursor, any other order loses posts.
-		add_filter( 'posts_clauses', array( $this, 'export_clauses' ), PHP_INT_MAX, 2 );
-		add_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), 20, 2 );
+		// (Copilot review). posts_clauses_request is core's last hook for the
+		// clauses: other plugins sort through the earlier ones, some at a
+		// late priority, and with a cursor any other order loses posts.
+		add_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX, 2 );
+		add_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX, 2 );
+		add_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX, 2 );
 
 		// The rows as the database returned them, before any other plugin's
 		// posts_results/the_posts callback can drop some: judging by what is
@@ -656,8 +657,9 @@ final class Export {
 		try {
 			$wp_query = new \WP_Query( $query_args );
 		} finally {
-			remove_filter( 'posts_clauses', array( $this, 'export_clauses' ), PHP_INT_MAX );
-			remove_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), 20 );
+			remove_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX );
+			remove_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX );
+			remove_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX );
 			remove_filter( 'posts_results', $capture, PHP_INT_MIN );
 		}
 
@@ -666,8 +668,13 @@ final class Export {
 			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
 		}
 
+		// Not max_num_pages: core divides by posts_per_page, which another
+		// plugin may have changed.
+		$total_items = (int) $wp_query->found_posts;
+		$total_pages = (int) ceil( $total_items / $per_page );
+
 		$has_more = null === $cursor
-			? max( 1, $page ) < (int) $wp_query->max_num_pages
+			? max( 1, $page ) < $total_pages
 			: count( $rows ) > $per_page;
 		$last_row = $has_more ? ( $rows[ min( $per_page, count( $rows ) ) - 1 ] ?? null ) : null;
 		$extra_id = null !== $cursor && $has_more ? (int) $rows[ $per_page ]->ID : 0;
@@ -700,15 +707,15 @@ final class Export {
 
 		return array(
 			'records'     => array_values( $records ),
-			'total_items' => (int) $wp_query->found_posts,
-			'total_pages' => (int) $wp_query->max_num_pages,
+			'total_items' => $total_items,
+			'total_pages' => $total_pages,
 			'next_cursor' => $last_row instanceof \WP_Post ? $this->build_cursor( $last_row ) : null,
 		);
 	}
 
 	/**
-	 * Sets the export query's order and, for a cursor request, its position
-	 * and size. query_records() registers this around its own WP_Query only.
+	 * Sets the export query's order, size and, for a cursor request, its
+	 * position. query_records() registers this around its own WP_Query only.
 	 *
 	 * Sorts by post_modified_gmt (the column modified_after/updated_at both
 	 * compare against), then by ID, since several posts can share the same
@@ -717,7 +724,7 @@ final class Export {
 	 * already exported post that is updated (and so moves to the end) can't
 	 * push an unread one onto a page already served. The LIMIT is set here
 	 * as well because another plugin may have changed posts_per_page, and
-	 * the row count is what tells whether there is a next page.
+	 * next_cursor is worked out from the requested page size.
 	 *
 	 * @param string[]  $clauses The clauses core built.
 	 * @param \WP_Query $query   The query being filtered.
@@ -730,7 +737,10 @@ final class Export {
 
 		global $wpdb;
 
+		list( $offset, $row_count ) = $query->get( 'saai_export_limit' );
+
 		$clauses['orderby'] = "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
+		$clauses['limits']  = $wpdb->prepare( 'LIMIT %d, %d', $offset, $row_count );
 
 		$cursor = $query->get( 'saai_export_cursor' );
 
@@ -741,7 +751,6 @@ final class Export {
 				$cursor['modified_gmt'],
 				$cursor['id']
 			);
-			$clauses['limits'] = $wpdb->prepare( 'LIMIT %d', $query->get( 'saai_export_limit' ) );
 		}
 
 		return $clauses;
@@ -757,6 +766,20 @@ final class Export {
 	 */
 	public function do_not_split_the_query( $split, \WP_Query $query ): bool {
 		return $query->get( 'saai_export_query' ) ? false : (bool) $split;
+	}
+
+	/**
+	 * Undoes another plugin's posts_pre_query short-circuit (a search engine
+	 * or query cache) for the export query: rows that didn't come from its
+	 * own SQL don't follow the cursor, so the sync could lose posts or never
+	 * end.
+	 *
+	 * @param array<int, mixed>|null $posts The rows another plugin supplied, or null.
+	 * @param \WP_Query              $query The query being filtered.
+	 * @return array<int, mixed>|null
+	 */
+	public function read_from_the_database( $posts, \WP_Query $query ) {
+		return $query->get( 'saai_export_query' ) ? null : $posts;
 	}
 
 	/**
