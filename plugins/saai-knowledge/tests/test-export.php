@@ -6,6 +6,7 @@
  */
 
 use SAAI\Knowledge\Export;
+use SAAI\Knowledge\Export_Log;
 
 /**
  * Class Test_Export.
@@ -15,14 +16,14 @@ class Test_Export extends WP_UnitTestCase {
 	/**
 	 * Service under test.
 	 *
-	 * @var Export
+	 * @var Export|null
 	 */
 	private $export;
 
 	/**
 	 * REST server used by the REST-level tests.
 	 *
-	 * @var WP_REST_Server
+	 * @var WP_REST_Server|null
 	 */
 	private $server;
 
@@ -41,9 +42,15 @@ class Test_Export extends WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 
-		$this->export = new Export();
+		global $wpdb, $wp_rest_server;
 
-		global $wp_rest_server;
+		// The log's table outlives the test database, which is rebuilt on
+		// every run: a row left by an interrupted run would make
+		// `modified_after` match another post with the same ID. Not
+		// TRUNCATE, which commits the test's transaction.
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i', Export_Log::table_name() ) );
+
+		$this->export = new Export();
 
 		$this->original_wp_rest_server = $wp_rest_server;
 
@@ -54,12 +61,19 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Restores the global REST server replaced in set_up().
+	 * Restores the global REST server replaced in set_up(), and lets go of
+	 * this test's own: PHPUnit keeps every test case object until the run
+	 * ends, and a server with all its routes is about a megabyte (the suite
+	 * ran into the tests site's 256M limit when Issue #52 added tests).
 	 */
 	public function tear_down() {
 		global $wp_rest_server;
 
 		$wp_rest_server = $this->original_wp_rest_server;
+
+		$this->server                  = null;
+		$this->export                  = null;
+		$this->original_wp_rest_server = null;
 
 		parent::tear_down();
 	}
@@ -94,6 +108,10 @@ class Test_Export extends WP_UnitTestCase {
 	 * `$postarr` value that overrides this — so backdating requires writing
 	 * the posts table directly and clearing the post cache afterward.
 	 *
+	 * The post's row in the export log moves with it: the factory published
+	 * the post just now, and `modified_after` also matches a post published
+	 * since then (Issue #52), which a post standing for an old one is not.
+	 *
 	 * @param int    $post_id Post ID.
 	 * @param string $when    A strtotime()-parseable relative time, e.g. '-1 day'.
 	 */
@@ -110,6 +128,8 @@ class Test_Export extends WP_UnitTestCase {
 			),
 			array( 'ID' => $post_id )
 		);
+
+		$wpdb->update( Export_Log::table_name(), array( 'changed_gmt' => $mysql_datetime ), array( 'post_id' => $post_id ) );
 
 		clean_post_cache( $post_id );
 	}
@@ -490,6 +510,194 @@ class Test_Export extends WP_UnitTestCase {
 		);
 
 		$this->assertSame( array( $one, $two ), $walked );
+	}
+
+	/**
+	 * Core publishes a scheduled post by changing post_status alone:
+	 * post_modified_gmt stays at the time the post was scheduled, before the
+	 * client's previous sync. `modified_after` has to match it all the same
+	 * (Issue #52, backlog Plan-X1).
+	 */
+	public function test_modified_after_includes_a_scheduled_post_published_since() {
+		$scheduled = $this->create_post(
+			'saai_faq',
+			'Scheduled',
+			array(
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+			)
+		);
+		$unchanged = $this->create_post( 'saai_faq', 'Unchanged' );
+
+		$this->set_modified( $scheduled, '-10 days' );
+		$this->set_modified( $unchanged, '-10 days' );
+
+		$modified_gmt = get_post( $scheduled )->post_modified_gmt;
+
+		wp_publish_post( $scheduled );
+
+		$this->assertSame( 'publish', get_post_status( $scheduled ) );
+		$this->assertSame( $modified_gmt, get_post( $scheduled )->post_modified_gmt );
+
+		$records = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data()['records'];
+
+		$this->assertSame( array( $scheduled ), wp_list_pluck( $records, 'id' ) );
+		// Its own date, not the time it was published.
+		$this->assertSame( mysql_to_rfc3339( $modified_gmt ), $records[0]['updated_at'] );
+
+		$later = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '+1 hour' ) ) ) )->get_data();
+
+		$this->assertSame( array(), $later['records'] );
+		$this->assertSame( 0, $later['total_items'] );
+	}
+
+	/**
+	 * A post created as published with an earlier date (an import, a REST
+	 * client setting `date`) gets that date as post_modified_gmt too.
+	 */
+	public function test_modified_after_includes_a_new_post_with_an_earlier_date() {
+		$imported = $this->create_post(
+			'saai_kb',
+			'Imported',
+			array(
+				'post_date'     => '2020-01-01 00:00:00',
+				'post_date_gmt' => '2020-01-01 00:00:00',
+			)
+		);
+
+		$this->assertSame( '2020-01-01 00:00:00', get_post( $imported )->post_modified_gmt );
+
+		$data = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data();
+
+		$this->assertSame( array( $imported ), wp_list_pluck( $data['records'], 'id' ) );
+		$this->assertSame( 1, $data['total_items'] );
+		$this->assertSame( '2020-01-01T00:00:00', $data['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * The posts matched by "published since" sort by their own, older dates:
+	 * the cursor must walk them and the modified ones once each.
+	 */
+	public function test_cursor_walks_posts_published_since_without_gaps_or_duplicates() {
+		$modified_late  = $this->create_post( 'saai_faq', 'Modified late' );
+		$imported_late  = $this->create_post( 'saai_faq', 'Imported late', array( 'post_date' => '2020-01-02 00:00:00' ) );
+		$modified_early = $this->create_post( 'saai_faq', 'Modified early' );
+		$imported_early = $this->create_post( 'saai_faq', 'Imported early', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$imported_twin  = $this->create_post( 'saai_faq', 'Imported twin', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$unchanged      = $this->create_post( 'saai_faq', 'Unchanged' );
+		$other_type     = $this->create_post( 'saai_kb', 'Imported KB', array( 'post_date' => '2020-01-03 00:00:00' ) );
+
+		$this->set_modified( $modified_late, '-2 hours' );
+		$this->set_modified( $modified_early, '-3 hours' );
+		$this->set_modified( $unchanged, '-10 days' );
+
+		$expected = array( $imported_early, $imported_twin, $imported_late, $modified_early, $modified_late );
+
+		foreach ( array( 1, 2, 3, 50 ) as $per_page ) {
+			$walked = $this->walk(
+				array(
+					'types'          => 'faq',
+					'per_page'       => $per_page,
+					'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ),
+				)
+			);
+
+			$this->assertSame( $expected, $walked, "per_page {$per_page}" );
+		}
+
+		$this->assertContains( $other_type, $this->walk( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) ) );
+	}
+
+	/**
+	 * A post that left the export and came back with an unchanged
+	 * post_modified_gmt is matched too: the client deleted it when it was
+	 * listed as removed.
+	 */
+	public function test_modified_after_includes_a_post_that_returned_to_the_export() {
+		$id = $this->create_post( 'saai_glossary', 'Term' );
+
+		wp_trash_post( $id );
+		wp_untrash_post( $id );
+		$this->set_modified( $id, '-10 days' );
+		wp_publish_post( $id );
+
+		$this->assertSame( array( $id ), wp_list_pluck( $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data()['records'], 'id' ) );
+	}
+
+	/**
+	 * On a site where the log's table could not be created, the export works
+	 * as it did before the log: by post_modified_gmt alone, without an error.
+	 * A request without `modified_after` never reads the log.
+	 */
+	public function test_modified_after_works_without_the_export_log() {
+		$imported = $this->create_post( 'saai_kb', 'Imported', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$modified = $this->create_post( 'saai_kb', 'Modified' );
+
+		$this->set_modified( $modified, '-1 hour' );
+
+		$params = array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) );
+		$reads  = 0;
+		$count  = static function ( $sql ) use ( &$reads ) {
+			// The table, not the options named after it.
+			$reads += (int) str_contains( (string) $sql, '`' . Export_Log::table_name() . '`' );
+
+			return $sql;
+		};
+
+		add_filter( 'query', $count );
+
+		$with_log      = $this->export( $params );
+		$with_log_read = $reads;
+		$full          = $this->export();
+		$full_read     = $reads - $with_log_read;
+
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() + HOUR_IN_SECONDS ) );
+
+		$without_log      = $this->export( $params );
+		$without_log_read = $reads - $with_log_read - $full_read;
+
+		remove_filter( 'query', $count );
+
+		$this->assertSame( array( $imported, $modified ), wp_list_pluck( $with_log->get_data()['records'], 'id' ) );
+		$this->assertSame( 1, $with_log_read );
+		$this->assertSame( array( $imported, $modified ), wp_list_pluck( $full->get_data()['records'], 'id' ) );
+		$this->assertSame( 0, $full_read );
+		$this->assertSame( 200, $without_log->get_status() );
+		$this->assertSame( array( $modified ), wp_list_pluck( $without_log->get_data()['records'], 'id' ) );
+		$this->assertSame( 0, $without_log_read );
+	}
+
+	/**
+	 * A failing lookup in the log is an error like any other failed query,
+	 * and makes the next request check the table: on a site moved without
+	 * it, the option still says it is installed.
+	 */
+	public function test_failed_log_lookup_is_an_error_and_has_the_table_checked() {
+		global $wpdb;
+
+		$this->create_post( 'saai_faq', 'One' );
+
+		$break = static function ( string $sql ): string {
+			return str_contains( $sql, 'post_modified_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		// Nothing to do with the log: its table is not checked again.
+		$full  = $this->export();
+		$ready = get_option( Export_Log::SCHEMA_OPTION );
+		$since = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+		$reset = get_option( Export_Log::SCHEMA_OPTION );
+
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->assertSame( 500, $full->get_status() );
+		$this->assertSame( '1', $ready );
+		$this->assertSame( 500, $since->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $since->get_data()['code'] );
+		$this->assertFalse( $reset );
 	}
 
 	/**

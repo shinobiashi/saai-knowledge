@@ -88,7 +88,10 @@ final class Plugin {
 		( new Markdown_Output() )->register();
 		( new Llms_Index() )->register();
 		( new Llms_Txt_Adapter() )->register();
-		( new Export() )->register();
+
+		$export_log = new Export_Log();
+		$export_log->register();
+		( new Export( $export_log ) )->register();
 
 		$this->autolinker = new Autolinker();
 		$this->autolinker->register();
@@ -156,6 +159,10 @@ final class Plugin {
 	 * same reason — without it, `/{kb slug}/llms.txt` would 404 on a fresh
 	 * install until some unrelated later event (a slug change, a manual
 	 * permalinks re-save) happens to trigger another flush (Codex review).
+	 *
+	 * The export log starts over from now: whatever was published or removed
+	 * while the plugin was inactive has no row, and a client of the RAG
+	 * export has to be told so (Export_Log::complete_since()).
 	 */
 	public static function activate(): void {
 		( new Post_Types() )->register_post_types();
@@ -163,6 +170,8 @@ final class Plugin {
 		( new Llms_Index() )->add_rewrite_rule();
 
 		flush_rewrite_rules();
+
+		( new Export_Log() )->install( true );
 
 		// Records the current version as already flushed, so the next
 		// request's maybe_flush_rewrite_rules_on_upgrade() doesn't also

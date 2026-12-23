@@ -5,6 +5,7 @@
  * @package SAAI\Knowledge
  */
 
+use SAAI\Knowledge\Export_Log;
 use SAAI\Knowledge\Plugin;
 
 /**
@@ -70,6 +71,25 @@ class Test_Plugin extends WP_UnitTestCase {
 
 		$this->assertArrayHasKey( '^kb/llms\.txt$', $wp_rewrite->extra_rules_top );
 		$this->assertSame( 'index.php?saai_llms_index=1', $wp_rewrite->extra_rules_top['^kb/llms\.txt$'] );
+	}
+
+	/**
+	 * Whatever was published or removed while the plugin was inactive has no
+	 * row in the export log, so activate() has to move the time the log is
+	 * complete from to now (and make sure the table is there): a client of
+	 * the RAG export then knows to do a full sync (Issue #52).
+	 */
+	public function test_activate_installs_the_export_log_and_restarts_it() {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+		delete_option( Export_Log::SCHEMA_OPTION );
+
+		Plugin::activate();
+
+		$log = new Export_Log();
+
+		$this->assertTrue( $log->is_ready() );
+		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+		$this->assertSame( get_option( Export_Log::SINCE_OPTION ), $log->complete_since() );
 	}
 
 	/**

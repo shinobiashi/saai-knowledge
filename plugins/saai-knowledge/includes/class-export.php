@@ -32,6 +32,13 @@ final class Export {
 	private const ROUTE = '/export';
 
 	/**
+	 * REST route listing the posts that left the export (Issue #52).
+	 *
+	 * @var string
+	 */
+	private const DELETED_ROUTE = '/export/deleted';
+
+	/**
 	 * Default `per_page` when the request omits it.
 	 *
 	 * @var int
@@ -63,6 +70,25 @@ final class Export {
 	 * @var string
 	 */
 	private const NEXT_CURSOR_HEADER = 'X-SAAI-Next-Cursor';
+
+	/**
+	 * The response header of the deleted route carrying `complete_since`,
+	 * for the same reason: a `format=jsonl` body has no envelope.
+	 *
+	 * @var string
+	 */
+	private const COMPLETE_SINCE_HEADER = 'X-SAAI-Complete-Since';
+
+	/**
+	 * The key holding the rows in each route's envelope — what
+	 * maybe_serve_jsonl() writes out, one per line.
+	 *
+	 * @var array<string, string>
+	 */
+	private const ROWS_KEYS = array(
+		'/' . self::NAMESPACE_ROUTE . self::ROUTE         => 'records',
+		'/' . self::NAMESPACE_ROUTE . self::DELETED_ROUTE => 'deleted',
+	);
 
 	/**
 	 * The admin_post_{action} hook name for the download screen's links.
@@ -117,10 +143,22 @@ final class Export {
 	private $markdown_output;
 
 	/**
-	 * Constructs the service.
+	 * Which posts left or entered the export, and when: read for the
+	 * deleted route and for `modified_after`. Plugin registers its own
+	 * instance for the writing side.
+	 *
+	 * @var Export_Log
 	 */
-	public function __construct() {
+	private $log;
+
+	/**
+	 * Constructs the service.
+	 *
+	 * @param Export_Log|null $log The export log, or null for a new one.
+	 */
+	public function __construct( ?Export_Log $log = null ) {
 		$this->markdown_output = new Markdown_Output();
+		$this->log             = $log ?? new Export_Log();
 	}
 
 	/**
@@ -141,9 +179,11 @@ final class Export {
 	}
 
 	/**
-	 * Registers the export route.
+	 * Registers the export route and the route listing what left the export.
 	 */
 	public function register_routes(): void {
+		$args = $this->request_args();
+
 		register_rest_route(
 			self::NAMESPACE_ROUTE,
 			self::ROUTE,
@@ -155,79 +195,110 @@ final class Export {
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'handle_request' ),
 					'permission_callback' => '__return_true',
-					'args'                => array(
-						'types'          => array(
-							'description'       => __( 'Comma-separated content types to export (faq,kb,glossary). Defaults to all.', 'saai-knowledge' ),
-							'type'              => 'string',
-							'default'           => '',
-							'sanitize_callback' => 'sanitize_text_field',
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-						'format'         => array(
-							'description'       => __( 'Response format: json (a paginated envelope) or jsonl (raw newline-delimited records, one JSON object per line).', 'saai-knowledge' ),
-							'type'              => 'string',
-							'enum'              => array( 'json', 'jsonl' ),
-							'default'           => 'json',
-							'sanitize_callback' => 'sanitize_key',
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-						'modified_after' => array(
-							'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
-							'type'              => 'string',
-							'format'            => 'date-time',
-							'default'           => '',
-							'sanitize_callback' => 'sanitize_text_field',
-							// format=>'date-time' would otherwise also apply
-							// to the '' default itself once this param is
-							// actually present-but-empty in a request (e.g.
-							// `?modified_after=`) — rest_validate_request_arg()
-							// rejects '' against that format, so an explicit
-							// empty value must be allowed through here first.
-							// The non-empty case returns rest_validate_request_arg()'s
-							// result as-is (a WP_Error on failure) rather than
-							// collapsing it to a plain bool: WP_REST_Request::has_valid_params()
-							// only surfaces a validate_callback's specific
-							// WP_Error message/details to the client when it
-							// gets the WP_Error itself — a bare `false` return
-							// (which `true === $wp_error` would produce here)
-							// falls back to a generic "Invalid parameter."
-							// (Copilot review).
-							'validate_callback' => static function ( $value, $request, $param ) {
-								if ( '' === $value ) {
-									return true;
-								}
-
-								return rest_validate_request_arg( $value, $request, $param );
-							},
-						),
-						'page'           => array(
-							'description'       => __( 'Page number. Content updated while you are paging can shift between pages and be missed: to sync more than one page, use cursor instead.', 'saai-knowledge' ),
-							'type'              => 'integer',
-							'default'           => 1,
-							'minimum'           => 1,
-							'sanitize_callback' => 'absint',
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-						'cursor'         => array(
-							'description'       => __( 'Continue after the previous page: pass the next_cursor (or X-SAAI-Next-Cursor header) of the response you just received, with the other parameters unchanged, until there is none. Treat it as opaque, and use it within one sync only. When set, page is ignored and the response has no page, total_items, or total_pages.', 'saai-knowledge' ),
-							'type'              => 'string',
-							'default'           => '',
-							'sanitize_callback' => 'sanitize_text_field',
-							'validate_callback' => array( $this, 'validate_cursor' ),
-						),
-						'per_page'       => array(
-							'description'       => __( 'Records per page.', 'saai-knowledge' ),
-							'type'              => 'integer',
-							'default'           => self::DEFAULT_PER_PAGE,
-							'minimum'           => 1,
-							'maximum'           => self::MAX_PER_PAGE,
-							'sanitize_callback' => 'absint',
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-					),
+					'args'                => $args,
 				),
 				'schema' => array( $this, 'item_schema' ),
 			)
+		);
+
+		// The deleted route pages by cursor only, and its rows are not content.
+		unset( $args['page'] );
+
+		$args['types']['description']          = __( 'Comma-separated content types to list (faq,kb,glossary). Defaults to all.', 'saai-knowledge' );
+		$args['modified_after']['description'] = __( 'Only list content removed at or after this ISO 8601 date-time. Inclusive: pass the same value as to the export. When it is earlier than the complete_since of the response, the list may be incomplete: do a full sync instead.', 'saai-knowledge' );
+		$args['cursor']['description']         = __( 'Continue after the previous page: pass the next_cursor (or X-SAAI-Next-Cursor header) of the response you just received, with the other parameters unchanged, until there is none. Treat it as opaque, and use it within one sync only.', 'saai-knowledge' );
+
+		register_rest_route(
+			self::NAMESPACE_ROUTE,
+			self::DELETED_ROUTE,
+			array(
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( $this, 'handle_deleted_request' ),
+					'permission_callback' => '__return_true',
+					'args'                => $args,
+				),
+				'schema' => array( $this, 'deleted_schema' ),
+			)
+		);
+	}
+
+	/**
+	 * The export route's request params. The deleted route takes the same
+	 * ones, except `page`.
+	 *
+	 * @return array<string, array<string, mixed>>
+	 */
+	private function request_args(): array {
+		return array(
+			'types'          => array(
+				'description'       => __( 'Comma-separated content types to export (faq,kb,glossary). Defaults to all.', 'saai-knowledge' ),
+				'type'              => 'string',
+				'default'           => '',
+				'sanitize_callback' => 'sanitize_text_field',
+				'validate_callback' => 'rest_validate_request_arg',
+			),
+			'format'         => array(
+				'description'       => __( 'Response format: json (a paginated envelope) or jsonl (raw newline-delimited records, one JSON object per line).', 'saai-knowledge' ),
+				'type'              => 'string',
+				'enum'              => array( 'json', 'jsonl' ),
+				'default'           => 'json',
+				'sanitize_callback' => 'sanitize_key',
+				'validate_callback' => 'rest_validate_request_arg',
+			),
+			'modified_after' => array(
+				'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
+				'type'              => 'string',
+				'format'            => 'date-time',
+				'default'           => '',
+				'sanitize_callback' => 'sanitize_text_field',
+				// format=>'date-time' would otherwise also apply
+				// to the '' default itself once this param is
+				// actually present-but-empty in a request (e.g.
+				// `?modified_after=`) — rest_validate_request_arg()
+				// rejects '' against that format, so an explicit
+				// empty value must be allowed through here first.
+				// The non-empty case returns rest_validate_request_arg()'s
+				// result as-is (a WP_Error on failure) rather than
+				// collapsing it to a plain bool: WP_REST_Request::has_valid_params()
+				// only surfaces a validate_callback's specific
+				// WP_Error message/details to the client when it
+				// gets the WP_Error itself — a bare `false` return
+				// (which `true === $wp_error` would produce here)
+				// falls back to a generic "Invalid parameter."
+				// (Copilot review).
+				'validate_callback' => static function ( $value, $request, $param ) {
+					if ( '' === $value ) {
+						return true;
+					}
+
+					return rest_validate_request_arg( $value, $request, $param );
+				},
+			),
+			'page'           => array(
+				'description'       => __( 'Page number. Content updated while you are paging can shift between pages and be missed: to sync more than one page, use cursor instead.', 'saai-knowledge' ),
+				'type'              => 'integer',
+				'default'           => 1,
+				'minimum'           => 1,
+				'sanitize_callback' => 'absint',
+				'validate_callback' => 'rest_validate_request_arg',
+			),
+			'cursor'         => array(
+				'description'       => __( 'Continue after the previous page: pass the next_cursor (or X-SAAI-Next-Cursor header) of the response you just received, with the other parameters unchanged, until there is none. Treat it as opaque, and use it within one sync only. When set, page is ignored and the response has no page, total_items, or total_pages.', 'saai-knowledge' ),
+				'type'              => 'string',
+				'default'           => '',
+				'sanitize_callback' => 'sanitize_text_field',
+				'validate_callback' => array( $this, 'validate_cursor' ),
+			),
+			'per_page'       => array(
+				'description'       => __( 'Records per page.', 'saai-knowledge' ),
+				'type'              => 'integer',
+				'default'           => self::DEFAULT_PER_PAGE,
+				'minimum'           => 1,
+				'maximum'           => self::MAX_PER_PAGE,
+				'sanitize_callback' => 'absint',
+				'validate_callback' => 'rest_validate_request_arg',
+			),
 		);
 	}
 
@@ -294,17 +365,87 @@ final class Export {
 	}
 
 	/**
-	 * Lets a cross-origin browser client read the next-cursor header, which
-	 * for `format=jsonl` is the only way to get the cursor. Core already does
-	 * the same for X-WP-Total and X-WP-TotalPages.
+	 * REST callback of the deleted route: the posts that left the export —
+	 * trashed, deleted, unpublished, or password-protected — at or after
+	 * `modified_after`, oldest first (Issue #52). An incremental sync
+	 * removes them from its copy; without this list they would just stop
+	 * appearing in the export, which reads the same as "not changed".
+	 *
+	 * A row says no more than that the post is gone: not why, and nothing
+	 * of its content. A post that is published again is no longer listed.
+	 *
+	 * `complete_since` is how far back the list can be trusted: a client
+	 * asking from before it (or one that last synced with a version without
+	 * this route) can't tell "nothing was removed" from "not recorded", and
+	 * has to do a full sync.
+	 *
+	 * @param \WP_REST_Request $request Request object.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	public function handle_deleted_request( \WP_REST_Request $request ) {
+		$type_map = array_intersect_key( $this->post_types(), array_flip( $this->resolve_type_keys( (string) $request->get_param( 'types' ) ) ) );
+		$per_page = max( 1, (int) $request->get_param( 'per_page' ) );
+		$cursor   = $this->parse_cursor( (string) $request->get_param( 'cursor' ) );
+
+		// One extra row tells whether anything is left.
+		$rows = $this->log->removed( array_values( $type_map ), $this->modified_after_gmt( (string) $request->get_param( 'modified_after' ) ), $cursor, $per_page + 1 );
+
+		if ( is_wp_error( $rows ) ) {
+			return $rows;
+		}
+
+		$has_more    = count( $rows ) > $per_page;
+		$rows        = array_slice( $rows, 0, $per_page );
+		$last_row    = $has_more ? end( $rows ) : false;
+		$next_cursor = $last_row ? preg_replace( '/\D/', '', $last_row['changed_gmt'] ) . '-' . $last_row['id'] : null;
+		$type_keys   = array_flip( $type_map );
+		$deleted     = array();
+
+		foreach ( $rows as $row ) {
+			$deleted[] = array(
+				'id'         => $row['id'],
+				'type'       => $type_keys[ $row['post_type'] ] ?? '',
+				'deleted_at' => mysql_to_rfc3339( $row['changed_gmt'] ),
+			);
+		}
+
+		$complete_since = mysql_to_rfc3339( $this->log->complete_since() );
+
+		$response = rest_ensure_response(
+			array(
+				'per_page'       => $per_page,
+				'next_cursor'    => $next_cursor,
+				'complete_since' => $complete_since,
+				'deleted'        => $deleted,
+			)
+		);
+
+		$response->header( self::COMPLETE_SINCE_HEADER, $complete_since );
+
+		if ( null !== $next_cursor ) {
+			$response->header( self::NEXT_CURSOR_HEADER, $next_cursor );
+		}
+
+		return $response;
+	}
+
+	/**
+	 * Lets a cross-origin browser client read the headers that, for
+	 * `format=jsonl`, are the only way to get the cursor and
+	 * `complete_since`. Core already does the same for X-WP-Total and
+	 * X-WP-TotalPages.
 	 *
 	 * @param string[]         $headers Response headers exposed to CORS requests.
 	 * @param \WP_REST_Request $request Request object.
 	 * @return string[]
 	 */
 	public function expose_next_cursor_header( array $headers, \WP_REST_Request $request ): array {
-		if ( '/' . self::NAMESPACE_ROUTE . self::ROUTE === $request->get_route() ) {
+		if ( isset( self::ROWS_KEYS[ $request->get_route() ] ) ) {
 			$headers[] = self::NEXT_CURSOR_HEADER;
+		}
+
+		if ( '/' . self::NAMESPACE_ROUTE . self::DELETED_ROUTE === $request->get_route() ) {
+			$headers[] = self::COMPLETE_SINCE_HEADER;
 		}
 
 		return $headers;
@@ -377,8 +518,9 @@ final class Export {
 
 	/**
 	 * Short-circuits the REST response body for `format=jsonl`: emits the
-	 * records this route already computed (via handle_request(), reached
-	 * through $result's response data) as raw newline-delimited JSON —
+	 * rows the route already computed (via handle_request() or
+	 * handle_deleted_request(), reached through $result's response data,
+	 * under the key ROWS_KEYS names) as raw newline-delimited JSON —
 	 * "1 line = 1 record", the standard input format for an embedding
 	 * pipeline — instead of core's own JSON-encoded envelope.
 	 *
@@ -401,7 +543,9 @@ final class Export {
 			return $served;
 		}
 
-		if ( '/' . self::NAMESPACE_ROUTE . self::ROUTE !== $request->get_route() ) {
+		$rows_key = self::ROWS_KEYS[ $request->get_route() ] ?? '';
+
+		if ( '' === $rows_key ) {
 			return $served;
 		}
 
@@ -419,14 +563,14 @@ final class Export {
 		// per_page, or a bad modified_after) never reaches handle_request():
 		// WP_REST_Server::serve_request() converts the resulting WP_Error into
 		// a WP_REST_Response of its own — still an instanceof check above
-		// passes — shaped like `{ code, message, data }`, with no `records`
+		// passes — shaped like `{ code, message, data }`, with no rows
 		// key at all. Only intercept a response that actually looks like our
 		// own success envelope; anything else (including that error shape)
 		// falls through to core's normal JSON serving, which is the only
 		// place that error's real code/message ever gets sent (Codex review:
 		// this used to unconditionally echo an empty NDJSON body over a 400
 		// response, discarding the actual error).
-		if ( ! is_array( $data ) || ! isset( $data['records'] ) || ! is_array( $data['records'] ) ) {
+		if ( ! is_array( $data ) || ! isset( $data[ $rows_key ] ) || ! is_array( $data[ $rows_key ] ) ) {
 			return $served;
 		}
 
@@ -445,7 +589,7 @@ final class Export {
 		// would otherwise get the full NDJSON body core would have withheld
 		// for `format=json`, Codex review).
 		if ( 'HEAD' !== $request->get_method() ) {
-			foreach ( $data['records'] as $record ) {
+			foreach ( $data[ $rows_key ] as $record ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- newline-delimited JSON body, not HTML.
 				echo self::jsonl_line( $record );
 			}
@@ -558,6 +702,10 @@ final class Export {
 			// registered.
 			'saai_export_query'   => true,
 			'saai_export_cursor'  => $cursor,
+			'saai_export_after'   => $this->modified_after_gmt( $modified_after ),
+			// Whether export_clauses() may read the export log. Without its
+			// table the export works as it did before the log existed.
+			'saai_export_log'     => $this->log->is_ready(),
 			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
 			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
@@ -570,52 +718,6 @@ final class Export {
 			// whole rows in one query instead.
 			'cache_results'       => false,
 		);
-
-		if ( '' !== $modified_after ) {
-			$modified_after_timestamp = strtotime( $modified_after );
-
-			if ( false !== $modified_after_timestamp ) {
-				// Deliberately inclusive ("modified_after" reads as ">=", not
-				// the stricter ">" a caller might expect from the name):
-				// post_modified_gmt is only second-precision, and a client
-				// that passes back a time it has already seen (the start of
-				// its previous sync, or the last updated_at it received) would otherwise
-				// permanently drop any other post saved within that exact
-				// same second (a routine bulk-update scenario, not a rare
-				// race) — inclusive=false makes that comparison strict '>',
-				// which excludes it forever. The tradeoff this accepts is a
-				// client occasionally re-receiving a boundary-second record
-				// it already has, which any reasonable upsert-by-id sync
-				// consumer already handles idempotently (Codex review).
-				//
-				// 'after' is an array of explicit UTC components — not the
-				// raw RFC 8601 string — because WP_Date_Query::build_mysql_datetime()
-				// re-localizes ANY string value (even one with an explicit
-				// 'Z'/offset) into the *site's configured timezone* before
-				// formatting it back to a bare "Y-m-d H:i:s" string with no
-				// timezone marker at all; comparing that re-localized value
-				// against a true-UTC post_modified_gmt column silently shifts
-				// the effective cutoff by the site's UTC offset (e.g. 9 hours
-				// for Asia/Tokyo), permanently missing every post modified in
-				// that gap. Passing an array instead bypasses that string
-				// branch entirely — WP_Date_Query uses the digits as given,
-				// with zero timezone reinterpretation (Codex review).
-				$query_args['date_query'] = array(
-					array(
-						'column'    => 'post_modified_gmt',
-						'after'     => array(
-							'year'   => (int) gmdate( 'Y', $modified_after_timestamp ),
-							'month'  => (int) gmdate( 'n', $modified_after_timestamp ),
-							'day'    => (int) gmdate( 'j', $modified_after_timestamp ),
-							'hour'   => (int) gmdate( 'G', $modified_after_timestamp ),
-							'minute' => (int) gmdate( 'i', $modified_after_timestamp ),
-							'second' => (int) gmdate( 's', $modified_after_timestamp ),
-						),
-						'inclusive' => true,
-					),
-				);
-			}
-		}
 
 		// WP_Query's own 'orderby' has no built-in option for the
 		// post_modified_gmt column (parse_orderby()'s $allowed_keys only
@@ -667,6 +769,11 @@ final class Export {
 
 		// Without this, a failed query would look like the end of the sync.
 		if ( '' !== $db_error ) {
+			// The log's table may be the reason: have the next request check it.
+			if ( $query_args['saai_export_log'] && '' !== $query_args['saai_export_after'] ) {
+				$this->log->reset();
+			}
+
 			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
 		}
 
@@ -716,6 +823,28 @@ final class Export {
 	}
 
 	/**
+	 * The `modified_after` request param as the UTC "Y-m-d H:i:s" string the
+	 * queries compare with post_modified_gmt and the log's changed_gmt, or
+	 * '' for no lower bound.
+	 *
+	 * Compared as written, in the SQL this class builds itself: a
+	 * `date_query` given the string would re-localize it into the site's
+	 * timezone (WP_Date_Query::build_mysql_datetime() does that even to a
+	 * value with an explicit 'Z' or offset) and compare the result with a
+	 * true-UTC column, shifting the cutoff by the site's UTC offset — nine
+	 * hours for Asia/Tokyo, permanently missing every post modified in that
+	 * gap (Codex review).
+	 *
+	 * @param string $modified_after ISO 8601 date-time, or ''.
+	 * @return string
+	 */
+	private function modified_after_gmt( string $modified_after ): string {
+		$timestamp = '' === $modified_after ? false : strtotime( $modified_after );
+
+		return false === $timestamp ? '' : gmdate( 'Y-m-d H:i:s', $timestamp );
+	}
+
+	/**
 	 * Undoes another plugin's suppress_filters on the export query: core
 	 * would then skip export_clauses() and the other filters around it.
 	 *
@@ -728,8 +857,27 @@ final class Export {
 	}
 
 	/**
-	 * Sets the export query's order, size and, for a cursor request, its
-	 * position. query_records() registers this around its own WP_Query only.
+	 * Sets the export query's order, size, `modified_after` condition and,
+	 * for a cursor request, its position. query_records() registers this
+	 * around its own WP_Query only.
+	 *
+	 * `modified_after` matches a post modified at or after it, or one that
+	 * entered the export at or after it (Export_Log). The second half is for
+	 * the posts whose post_modified_gmt didn't move when they became public:
+	 * a scheduled post (core publishes it by changing post_status alone, so
+	 * the date stays at the time it was scheduled) and a post created as
+	 * published with an earlier date (an import; the date is then the post's
+	 * own). Neither would ever reach a client that synced in between. They
+	 * come out with their old `updated_at`, at the start of the order.
+	 *
+	 * Deliberately inclusive ("modified_after" reads as ">=", not the
+	 * stricter ">" a caller might expect from the name): post_modified_gmt
+	 * is only second-precision, and a client that passes back a time it has
+	 * already seen would otherwise permanently drop any other post saved
+	 * within that exact same second (a routine bulk-update scenario, not a
+	 * rare race). The tradeoff is a client occasionally re-receiving a
+	 * boundary-second record it already has, which an upsert-by-id consumer
+	 * handles idempotently (Codex review).
 	 *
 	 * Sorts by post_modified_gmt (the column modified_after/updated_at both
 	 * compare against), then by ID, since several posts can share the same
@@ -755,6 +903,20 @@ final class Export {
 
 		$clauses['orderby'] = "{$wpdb->posts}.post_modified_gmt ASC, {$wpdb->posts}.ID ASC";
 		$clauses['limits']  = $wpdb->prepare( 'LIMIT %d, %d', $offset, $row_count );
+
+		$after = (string) $query->get( 'saai_export_after' );
+
+		if ( '' !== $after && $query->get( 'saai_export_log' ) ) {
+			$clauses['where'] .= $wpdb->prepare(
+				" AND ( {$wpdb->posts}.post_modified_gmt >= %s OR {$wpdb->posts}.ID IN ( SELECT post_id FROM %i WHERE event = %s AND changed_gmt >= %s ) )",
+				$after,
+				Export_Log::table_name(),
+				Export_Log::EVENT_PUBLISHED,
+				$after
+			);
+		} elseif ( '' !== $after ) {
+			$clauses['where'] .= $wpdb->prepare( " AND {$wpdb->posts}.post_modified_gmt >= %s", $after );
+		}
 
 		$cursor = $query->get( 'saai_export_cursor' );
 
@@ -1266,6 +1428,47 @@ final class Export {
 										'content_markdown' => array( 'type' => 'string' ),
 									),
 								),
+							),
+						),
+					),
+				),
+			),
+		);
+	}
+
+	/**
+	 * JSON Schema for the deleted route's envelope, exposed via the route's
+	 * `schema` callback (OPTIONS discovery).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function deleted_schema(): array {
+		return array(
+			'$schema'    => 'http://json-schema.org/draft-04/schema#',
+			'title'      => 'saai-knowledge-export-deleted',
+			'type'       => 'object',
+			'properties' => array(
+				'per_page'       => array( 'type' => 'integer' ),
+				'next_cursor'    => array(
+					'description' => __( 'The cursor for the next page, or null on the last one.', 'saai-knowledge' ),
+					'type'        => array( 'string', 'null' ),
+				),
+				'complete_since' => array(
+					'description' => __( 'The list is complete from this date-time on. If your modified_after is earlier, do a full sync instead.', 'saai-knowledge' ),
+					'type'        => 'string',
+					'format'      => 'date-time',
+				),
+				'deleted'        => array(
+					'description' => __( 'Content that is no longer public: trashed, deleted, unpublished, or password-protected.', 'saai-knowledge' ),
+					'type'        => 'array',
+					'items'       => array(
+						'type'       => 'object',
+						'properties' => array(
+							'id'         => array( 'type' => 'integer' ),
+							'type'       => array( 'type' => 'string' ),
+							'deleted_at' => array(
+								'type'   => 'string',
+								'format' => 'date-time',
 							),
 						),
 					),

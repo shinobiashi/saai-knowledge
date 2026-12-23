@@ -89,10 +89,21 @@ foreach (
 		'saai_autolink_dict_truncated',
 		'saai_flush_rewrite_rules',
 		'saai_knowledge_version',
+		'saai_export_log_schema',
+		'saai_export_log_since',
 	) as $saai_uninstall_option
 ) {
 	delete_option( $saai_uninstall_option );
 }
+
+// The export log's table (Export_Log::TABLE — repeated here because this file
+// runs without the plugin's autoloader). After the posts above are deleted:
+// in a request where the plugin is loaded as well, each of those deletions
+// still writes a row.
+global $wpdb;
+
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange -- removing the plugin's own table on uninstall.
+$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . 'saai_export_log' ) );
 
 // On a persistent object cache (Redis/Memcached), Autolinker's saai_autolink
 // cache group (dictionary + processed-HTML entries, both wp_cache_set()) would
