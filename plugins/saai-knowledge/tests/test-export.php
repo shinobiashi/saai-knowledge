@@ -350,6 +350,359 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Dispatches an export request.
+	 *
+	 * @param array<string, mixed> $params Request params.
+	 * @return WP_REST_Response
+	 */
+	private function export( array $params = array() ): WP_REST_Response {
+		$request = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
+
+		foreach ( $params as $key => $value ) {
+			$request->set_param( $key, $value );
+		}
+
+		return $this->server->dispatch( $request );
+	}
+
+	/**
+	 * Follows next_cursor from the first page to the last.
+	 *
+	 * @param array<string, mixed> $params     Request params, sent with every page.
+	 * @param callable|null        $after_page Called after each page with its 1-based number.
+	 * @return int[] The exported IDs, in order.
+	 */
+	private function walk( array $params = array(), ?callable $after_page = null ): array {
+		$ids   = array();
+		$pages = 0;
+
+		do {
+			$data = $this->export( $params )->get_data();
+			$ids  = array_merge( $ids, wp_list_pluck( $data['records'], 'id' ) );
+
+			++$pages;
+			$this->assertLessThan( 20, $pages, 'The walk does not end.' );
+
+			if ( $after_page ) {
+				$after_page( $pages );
+			}
+
+			$params['cursor'] = $data['next_cursor'];
+		} while ( null !== $data['next_cursor'] );
+
+		return $ids;
+	}
+
+	/**
+	 * A post updated after its page was served moves to the end. Paging by
+	 * number then skips an unread post; following the cursor must not
+	 * (Issue #53).
+	 */
+	public function test_cursor_does_not_skip_a_post_when_an_exported_one_is_updated() {
+		$ids = array();
+
+		foreach ( array( '-5 days', '-4 days', '-3 days', '-2 days' ) as $when ) {
+			$id = $this->create_post( 'saai_faq', $when );
+			$this->set_modified( $id, $when );
+			$ids[] = $id;
+		}
+
+		$update_first = function ( int $page ) use ( $ids ) {
+			if ( 1 === $page ) {
+				$this->set_modified( $ids[0], '-1 day' );
+			}
+		};
+
+		$walked = $this->walk( array( 'per_page' => 2 ), $update_first );
+
+		// The updated post comes again at the end, with its new content.
+		$this->assertSame( array( $ids[0], $ids[1], $ids[2], $ids[3], $ids[0] ), $walked );
+
+		// The same situation by page number: the third post is lost.
+		$page_two = $this->export(
+			array(
+				'per_page' => 2,
+				'page'     => 2,
+			)
+		)->get_data();
+		$this->assertSame( array( $ids[3], $ids[0] ), wp_list_pluck( $page_two['records'], 'id' ) );
+	}
+
+	/**
+	 * Posts sharing one modified second are told apart by ID, so each is
+	 * exported exactly once even at one per page — on a site whose timezone
+	 * isn't UTC, too.
+	 */
+	public function test_cursor_walks_posts_modified_in_the_same_second() {
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$ids = array();
+
+		foreach ( array( 'One', 'Two', 'Three' ) as $title ) {
+			$id = $this->create_post( 'saai_kb', $title );
+			$this->set_modified( $id, '2026-01-01T00:00:00Z' );
+			$ids[] = $id;
+		}
+
+		$this->assertSame( $ids, $this->walk( array( 'per_page' => 1 ) ) );
+	}
+
+	/**
+	 * A post whose post_modified_gmt is the zero date must not stop the walk.
+	 */
+	public function test_cursor_walks_past_a_zero_modified_date() {
+		global $wpdb;
+
+		$zero  = $this->create_post( 'saai_faq', 'Zero' );
+		$later = $this->create_post( 'saai_faq', 'Later' );
+
+		$wpdb->update( $wpdb->posts, array( 'post_modified_gmt' => '0000-00-00 00:00:00' ), array( 'ID' => $zero ) );
+		clean_post_cache( $zero );
+
+		$this->assertSame( array( $zero, $later ), $this->walk( array( 'per_page' => 1 ) ) );
+	}
+
+	/**
+	 * The cursor narrows the other filters instead of replacing them.
+	 */
+	public function test_cursor_combines_with_types_and_modified_after() {
+		$old  = $this->create_post( 'saai_faq', 'Old' );
+		$one  = $this->create_post( 'saai_faq', 'One' );
+		$kb   = $this->create_post( 'saai_kb', 'KB' );
+		$two  = $this->create_post( 'saai_faq', 'Two' );
+		$days = array(
+			$old => '-9 days',
+			$one => '-4 days',
+			$kb  => '-3 days',
+			$two => '-2 days',
+		);
+
+		foreach ( $days as $id => $when ) {
+			$this->set_modified( $id, $when );
+		}
+
+		$walked = $this->walk(
+			array(
+				'types'          => 'faq',
+				'per_page'       => 1,
+				'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-5 days' ) ),
+			)
+		);
+
+		$this->assertSame( array( $one, $two ), $walked );
+	}
+
+	/**
+	 * The first response keeps its totals; a cursor response has none,
+	 * because they would mean "remaining", and ignores `page`.
+	 */
+	public function test_cursor_response_omits_page_and_totals() {
+		$this->create_post( 'saai_faq', 'One' );
+		$second = $this->create_post( 'saai_faq', 'Two' );
+		$this->set_modified( $second, '+1 minute' );
+
+		$first = $this->export( array( 'per_page' => 1 ) );
+		$data  = $first->get_data();
+
+		$this->assertSame( 2, $data['total_items'] );
+		$this->assertSame( 2, $data['total_pages'] );
+		$this->assertSame( $data['next_cursor'], $first->get_headers()['X-SAAI-Next-Cursor'] );
+
+		$last = $this->export(
+			array(
+				'per_page' => 1,
+				'page'     => 2,
+				'cursor'   => $data['next_cursor'],
+			)
+		);
+
+		$this->assertSame( array( 'per_page', 'next_cursor', 'records' ), array_keys( $last->get_data() ) );
+		$this->assertSame( array( $second ), wp_list_pluck( $last->get_data()['records'], 'id' ) );
+		$this->assertNull( $last->get_data()['next_cursor'] );
+
+		foreach ( array( 'X-WP-Total', 'X-WP-TotalPages', 'X-SAAI-Next-Cursor' ) as $header ) {
+			$this->assertArrayNotHasKey( $header, $last->get_headers() );
+		}
+	}
+
+	/**
+	 * An explicit but empty `cursor` starts from the first page.
+	 */
+	public function test_empty_cursor_is_the_first_page() {
+		$id = $this->create_post( 'saai_faq', 'One' );
+
+		$data = $this->export( array( 'cursor' => '' ) )->get_data();
+
+		$this->assertSame( array( $id ), wp_list_pluck( $data['records'], 'id' ) );
+		$this->assertSame( 1, $data['total_items'] );
+	}
+
+	/**
+	 * A malformed cursor must be a 400, never a silent restart or an empty
+	 * (so apparently finished) page.
+	 *
+	 * @dataProvider data_invalid_cursors
+	 *
+	 * @param mixed $cursor Invalid cursor.
+	 */
+	public function test_invalid_cursor_is_rejected( $cursor ) {
+		$response = $this->export( array( 'cursor' => $cursor ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertArrayHasKey( 'cursor', $response->get_data()['data']['params'] );
+	}
+
+	/**
+	 * Data provider for test_invalid_cursor_is_rejected().
+	 *
+	 * @return array<string, array{mixed}>
+	 */
+	public function data_invalid_cursors(): array {
+		return array(
+			'not a cursor'      => array( 'abc' ),
+			'no id'             => array( '20260101000000-' ),
+			'zero id'           => array( '20260101000000-0' ),
+			'overflowing id'    => array( '20260101000000-9999999999999999999' ),
+			'impossible day'    => array( '20260230000000-1' ),
+			'impossible hour'   => array( '20260101240000-1' ),
+			'zero month only'   => array( '20260001000000-1' ),
+			'trailing newline'  => array( "20260101000000-1\n" ),
+			'sql after a match' => array( '20260101000000-1 OR 1=1' ),
+			'array'             => array( array( '20260101000000-1' ) ),
+		);
+	}
+
+	/**
+	 * The cursor is the post's real position, whatever saai_export_record
+	 * makes of the record.
+	 */
+	public function test_cursor_ignores_what_the_record_filter_changes() {
+		$one = $this->create_post( 'saai_faq', 'One' );
+		$two = $this->create_post( 'saai_faq', 'Two' );
+		$this->set_modified( $one, '-2 days' );
+		$this->set_modified( $two, '-1 day' );
+
+		$seen   = array();
+		$filter = static function ( array $record ) use ( &$seen ): array {
+			$seen[] = $record['id'];
+
+			return array( 'id' => 'doc' );
+		};
+
+		add_filter( 'saai_export_record', $filter );
+		$this->walk( array( 'per_page' => 1 ) );
+		remove_filter( 'saai_export_record', $filter );
+
+		$this->assertSame( array( $one, $two ), $seen );
+	}
+
+	/**
+	 * A plugin dropping posts from the results leaves out those posts, not
+	 * the rest of the sync.
+	 */
+	public function test_cursor_continues_when_a_plugin_drops_posts() {
+		$ids = array();
+
+		foreach ( array( '-5 days', '-4 days', '-3 days', '-2 days' ) as $when ) {
+			$id = $this->create_post( 'saai_faq', $when );
+			$this->set_modified( $id, $when );
+			$ids[] = $id;
+		}
+
+		$drop = static function ( array $posts ) use ( $ids ): array {
+			return array_values(
+				array_filter(
+					$posts,
+					static function ( $post ) use ( $ids ): bool {
+						return $ids[1] !== $post->ID;
+					}
+				)
+			);
+		};
+
+		add_filter( 'the_posts', $drop );
+		$walked = $this->walk( array( 'per_page' => 1 ) );
+		remove_filter( 'the_posts', $drop );
+
+		$this->assertSame( array( $ids[0], $ids[2], $ids[3] ), $walked );
+	}
+
+	/**
+	 * The cursor must come from the row the query sorted, not from a cached
+	 * copy of the post: a date later than the sorted one would jump over
+	 * unread posts.
+	 */
+	public function test_cursor_does_not_come_from_the_object_cache() {
+		$ids = array();
+
+		foreach ( array( '-4 days', '-3 days', '-2 days' ) as $when ) {
+			$id = $this->create_post( 'saai_faq', $when );
+			$this->set_modified( $id, $when );
+			$ids[] = $id;
+		}
+
+		// Same requests as below, so core's query cache would answer those.
+		$this->walk( array( 'per_page' => 1 ) );
+
+		$cached = get_post( $ids[0] )->to_array();
+		unset( $cached['ancestors'], $cached['page_template'], $cached['post_category'], $cached['tags_input'] );
+		$cached['post_modified_gmt'] = gmdate( 'Y-m-d H:i:s' );
+		wp_cache_set( $ids[0], (object) $cached, 'posts' );
+
+		$this->assertSame( $ids, $this->walk( array( 'per_page' => 1 ) ) );
+	}
+
+	/**
+	 * Reading whole rows turns off core's own cache priming; the export must
+	 * still not query terms or meta once per post.
+	 */
+	public function test_query_count_does_not_grow_with_the_page_size() {
+		global $wpdb;
+
+		$count = function ( int $per_page ) use ( $wpdb ): int {
+			wp_cache_flush();
+			$before = $wpdb->num_queries;
+			$this->export( array( 'per_page' => $per_page ) );
+
+			return $wpdb->num_queries - $before;
+		};
+
+		for ( $i = 0; $i < 6; $i++ ) {
+			$id = $this->create_post( 'saai_faq', "FAQ {$i}" );
+			wp_set_object_terms( $id, array( "Tag {$i}" ), 'saai_tag' );
+		}
+
+		// The first run also builds the auto-link dictionary.
+		$count( 1 );
+
+		$this->assertSame( $count( 2 ), $count( 6 ) );
+	}
+
+	/**
+	 * JSONL has no envelope, so its cursor is in the header, readable by
+	 * cross-origin clients on this route only.
+	 */
+	public function test_jsonl_sends_the_cursor_in_a_header() {
+		$this->create_post( 'saai_faq', 'One' );
+		$this->create_post( 'saai_faq', 'Two' );
+
+		$response = $this->export(
+			array(
+				'format'   => 'jsonl',
+				'per_page' => 1,
+			)
+		);
+
+		$this->assertMatchesRegularExpression( '/^\d{14}-\d+$/', $response->get_headers()['X-SAAI-Next-Cursor'] );
+
+		$route = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
+		$other = new WP_REST_Request( 'GET', '/wp/v2/posts' );
+
+		$this->assertSame( array( 'Link', 'X-SAAI-Next-Cursor' ), $this->export->expose_next_cursor_header( array( 'Link' ), $route ) );
+		$this->assertSame( array( 'Link' ), $this->export->expose_next_cursor_header( array( 'Link' ), $other ) );
+	}
+
+	/**
 	 * Results must be ordered by post_modified_gmt, not the site-local
 	 * post_modified — modified_after/updated_at both compare against the
 	 * GMT column, so sorting by anything else risks disagreeing with them.
@@ -1067,6 +1420,7 @@ class Test_Export extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'format=jsonl', $output );
 		$this->assertStringContainsString( 'format=csv', $output );
 		$this->assertStringContainsString( '_wpnonce=', $output );
+		$this->assertStringContainsString( '<code>cursor</code>', $output );
 	}
 
 	/**

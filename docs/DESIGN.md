@@ -302,10 +302,16 @@ FAQ を生成AIクローラーに発見されやすくし、サイト独自の�
 
 ### 7.4 RAG エクスポート
 
-- REST: `GET /saai-knowledge/v1/export?types=faq,kb,glossary&format=jsonl|json&modified_after={ISO8601}&page=N`
+- REST: `GET /saai-knowledge/v1/export?types=faq,kb,glossary&format=jsonl|json&modified_after={ISO8601}&per_page=N&cursor={前の応答の next_cursor}`
   - 1レコード: `{ id, type, title, content_markdown, content_plain, categories, tags, url, updated_at }`（公開コンテンツのみ）
   - `content_plain` は全文検索・embedding 用のプレーンテキスト（`Markdown_Converter::to_plain_text()`）。Markdown 記法を含まず、ブロック境界は空行、表のセルは空白で区切る。`the_content` 出力の HTML 文字参照（wptexturize の `&#8217;`、`&amp;` 等）はタグ除去の後にデコードする（本文の `&lt;br&gt;` は `<br>` という文字列として残る）。そのため `title` と同じく、HTML に差し込むときのエスケープは利用側が行う。同じタグ除去を共有する、DOMDocument が無い環境の Markdown 変換のフォールバック（`fallback_plain_text()`）はデコードしない（出力が Markdown で、CommonMark では文字参照がそのまま文字を表すため。Issue #49）
-  - `modified_after` で増分同期に対応（サポートAI側の再取り込みを差分だけにできる）
+  - `modified_after` で増分同期に対応（サポートAI側の再取り込みを差分だけにできる）。境界は包含。次回は**前回の同期を始めた時刻**（サーバーの時計。最初の応答の `Date` ヘッダー）を渡し、`id` で重複を除く。最後に受け取った `updated_at` を渡すと、同期の終わり際に同じ秒で保存された投稿をまれに取りこぼす
+  - 複数ページの同期は `cursor` で辿る（Issue #53）。並びは `(post_modified_gmt, ID)` の昇順で、カーソルは最後に返した行の位置を指し、その後ろだけを返す。`page` は件数のオフセットなので、同期中に取得済みの投稿が更新されて末尾へ移ると、未取得の投稿が前へ詰まって飛ばされる。`page` / `per_page` は後方互換のために残す
+    - `cursor` なしの応答にも `next_cursor` が入るので、最初のリクエストから切り替えられる。最後のページでは `null`。JSONL は本文がレコードだけなので `X-SAAI-Next-Cursor` ヘッダーで返す（JSON にも付く。最後のページでは付かない。CORS で読めるよう公開ヘッダーにも足す）
+    - カーソルは利用側には不透明な文字列（中身は `YYYYMMDDhhmmss-ID`）。**1 回の同期の中だけで使い**、次回の起点には使わない（同じ秒に後から保存された小さい ID の投稿が、通過済みの位置に入る）。ほかのパラメーターは変えずに渡す
+    - `cursor` を渡した応答には `page` / `total_items` / `total_pages` と `X-WP-Total` / `X-WP-TotalPages` が無い（残り件数になり、同じ名前で意味が変わるため）。`page` を一緒に渡しても無視する。不正なカーソルは 400（無視すると最初から、空の応答にすると同期の終わりに見える）
+    - 同期中に更新された投稿は、新しい内容で後ろのページにもう一度出る。`id` で上書きする
+    - カーソルの日時は、並び替えに使ったのと同じ 1 回の読み取りから取る。core の既定（ID だけ先に読み、投稿は後からオブジェクトキャッシュを通して読む）と WP_Query のクエリキャッシュは、この間に更新された投稿の新しい日時をカーソルに入れて未取得の投稿を飛ばすので、このクエリでは使わない
   - KB 記事は h2 単位のセクション配列 `sections: [ { heading, anchor, content_markdown } ]` を併せて出力（チャンク化しやすく）。各セクションの `content_markdown` は `## ` の見出し行から始まり、見出しの改行はその行では空白になる（§7.3）。`heading` はプレーンテキストのまま（改行も残す。`anchor` は Heading_Anchors のこのテキストとの照合で決まる）
   - JSONL は1行1レコード（埋め込みパイプラインの標準形式）
 - 管理画面からも同内容を JSONL / CSV でダウンロード可能にする（非エンジニア向け）。
