@@ -709,6 +709,14 @@ class Test_Export extends WP_UnitTestCase {
 				10,
 				1,
 			),
+			'suppressed filters'  => array(
+				'pre_get_posts',
+				static function ( $query ) {
+					$query->set( 'suppress_filters', true );
+				},
+				99,
+				1,
+			),
 			'smaller page size'   => array(
 				'pre_get_posts',
 				static function ( $query ) {

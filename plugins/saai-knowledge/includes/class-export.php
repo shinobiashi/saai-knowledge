@@ -631,6 +631,7 @@ final class Export {
 		// (Copilot review). posts_clauses_request is core's last hook for the
 		// clauses: other plugins sort through the earlier ones, some at a
 		// late priority, and with a cursor any other order loses posts.
+		add_action( 'pre_get_posts', array( $this, 'keep_query_filters' ), PHP_INT_MAX );
 		add_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX, 2 );
 		add_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX, 2 );
 		add_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX, 2 );
@@ -657,6 +658,7 @@ final class Export {
 		try {
 			$wp_query = new \WP_Query( $query_args );
 		} finally {
+			remove_action( 'pre_get_posts', array( $this, 'keep_query_filters' ), PHP_INT_MAX );
 			remove_filter( 'posts_clauses_request', array( $this, 'export_clauses' ), PHP_INT_MAX );
 			remove_filter( 'split_the_query', array( $this, 'do_not_split_the_query' ), PHP_INT_MAX );
 			remove_filter( 'posts_pre_query', array( $this, 'read_from_the_database' ), PHP_INT_MAX );
@@ -711,6 +713,18 @@ final class Export {
 			'total_pages' => $total_pages,
 			'next_cursor' => $last_row instanceof \WP_Post ? $this->build_cursor( $last_row ) : null,
 		);
+	}
+
+	/**
+	 * Undoes another plugin's suppress_filters on the export query: core
+	 * would then skip export_clauses() and the other filters around it.
+	 *
+	 * @param \WP_Query $query The query about to run.
+	 */
+	public function keep_query_filters( \WP_Query $query ): void {
+		if ( $query->get( 'saai_export_query' ) ) {
+			$query->set( 'suppress_filters', false );
+		}
 	}
 
 	/**
