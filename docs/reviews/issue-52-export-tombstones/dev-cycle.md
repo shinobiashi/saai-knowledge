@@ -1,0 +1,23 @@
+# dev-cycle 状態: issue-52-export-tombstones
+
+- CI: あり
+- 記録: docs/reviews/issue-52-export-tombstones/
+- タスク: Issue #52（無料版 1.1.0）— RAG エクスポートの増分同期に、削除・非公開化の通知（`/export/deleted`）を足す。backlog Plan-X1（issue-53、予約投稿の同期漏れ）も同じ変更履歴テーブルで扱う
+- 開始: 2026-12-23
+- PR: 未作成
+- 現在のステップ: 3（review-loop）
+- モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`、モデルは Fable 5.2（ユーザー了承）
+- Copilot: 依頼 0 回
+- Codex: 依頼 0 回
+
+## ログ
+
+| 日時(JST) | ステップ | 内容 |
+| --- | --- | --- |
+| 2026-12-23 21:27 | 0-1 | main 4c76d9e から開始。計画承認。ユーザー判断 4 件: (1) Plan-X1 は変更履歴で一緒に扱う（投稿の更新日は書き換えない）、(2) 削除の一覧は別ルート `/export/deleted`、(3) 保持期間は 90 日（専用テーブル、期限切れは書き込みのときに消す。WP-Cron なし）、(4) Fable 5.2 のまま実装・ゲートまで進める。計画で足した契約: `complete_since`（この時刻より前の `modified_after` はフル同期） |
+| 2026-12-23 | 2 | 実装コミット d0db148（コード・テスト・DESIGN・readme）と、backlog・開発計画・この記録の `docs:` コミット。新規 `Export_Log`（テーブル `saai_export_log`・3 フック・`removed()`・`complete_since()`）、`Export` に `/export/deleted` と「その時刻以降に対象に入った投稿」の条件、`Plugin::activate()`・`uninstall.php`、DESIGN.md §3.4・§3.6・§7.4・§8.1、DESIGN-HOOKS-API.md §6、readme.txt。計画からの追加: (a) 作成に失敗したら 1 時間おきに試す（`retry:<時刻>`）、(b) オプションは残りテーブルだけが無いサイトは、最初に失敗したクエリがオプションを消して次のリクエストで作り直す、(c) 行の書き込みに失敗したら履歴をやり直す（`complete_since` が進む）、(d) 投稿タイプを変えたときは前のタイプで `removed` を記録、(e) テストケースが REST サーバーを抱えたままだと全体のテストがメモリ上限（256M）に達したので、`Test_Export` / `Test_Export_Log` の `tear_down()` でプロパティを null に戻す（main は 228.5MB、変更後は 142.5MB） |
+| 2026-12-23 | 2 | 品質チェック green: PHPCS 0 件、PHPStan（`--memory-limit=3G`）No errors、PHPUnit 747 件（2577 assertions）、build 成功。対策を 1 つずつ外すミューテーション 30 種（フック 3 つ・`OR` の条件・カーソル・500・ready の確認・投稿タイプ・パスワード・`complete_since`・期限切れの削除・`since`・有効化・アンインストール・書き込み失敗時のやり直し など）はすべてテストが検出 |
+| 2026-12-23 | 2 | 実 HTTP（dev サイト 10030、Asia/Tokyo）: ゴミ箱・下書き・完全削除（ゴミ箱から / 公開中から）・パスワード付与が `/export/deleted` に出て、再公開・一度も公開されていない投稿・公開中の投稿は出ない。予約投稿は `wp cron event run publish_future_post` の前は `/export?modified_after=` に出ず、後は古い `updated_at` のまま出る。JSONL は 1 行 1 件で、`Origin` 付きでも CORS ヘッダー（`X-SAAI-Next-Cursor, X-SAAI-Complete-Since` の公開を含む）が付く。`per_page=2` のカーソル連結は 1 ページ取得（5 行）と一致。HEAD は本文なし、不正なカーソルは 400 |
+| 2026-12-23 | 2 | 更新の経路（dev サイト）: スキーマのオプションを消すと次のリクエストで戻り `since` は変わらない / テーブルなし + `retry:` では `/export` は 200・`/export/deleted` は `saai_export_log_unavailable` / オプション `1` + テーブルなしでは最初の増分リクエストが `saai_export_query_failed`、次のリクエストで作り直されて 200、`complete_since` が現在時刻に進む。アンインストール（tests サイト、プラグイン停止・別プロセスで `uninstall.php`）: テーブル・オプション 2 つ・投稿が消える。注: dev サイトは `WP_DEBUG` の表示でエラー時の HTTP ステータスが 200 になる（本文は 500 のエラー JSON。#53 の失敗経路と同じ既存の挙動） |
+| 2026-12-23 | 2 | 配布 ZIP を展開したディレクトリへの Plugin Check（`release-free.sh zip`）: エラー・警告 0（`$wpdb->replace()` の NoCaching の警告 1 件に、理由付きの `phpcs:ignore` を足した後） |
+| 2026-12-23 | 2-5 | 見た目: 対象外（管理画面・フロントの表示と文言を変えない。翻訳対象の文字列は REST の引数の説明とエラー文だけ）。既存の E2E 32 件 green（作業ツリー、行の書き込み失敗時の修正を入れる前。その修正は `Export_Log::record()` の失敗経路だけ） |
