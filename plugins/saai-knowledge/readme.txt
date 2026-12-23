@@ -3,7 +3,7 @@ Contributors:      shinobiashi
 Tags:               faq, knowledge-base, glossary, search, structured-data
 Requires at least:  6.9
 Tested up to:       7.2
-Stable tag:         1.0.5
+Stable tag:         1.1.0
 Requires PHP:       8.2
 License:            GPLv2 or later
 License URI:        https://www.gnu.org/licenses/gpl-2.0.html
@@ -42,7 +42,7 @@ SAAI Knowledge adds three purpose-built content types to WordPress — FAQ, Know
 * Every FAQ/KB/Glossary page is available as clean Markdown via `?format=markdown`
 * A Markdown index of your whole knowledge base, published for AI crawlers
 * If you run Yoast SEO, Rank Math, or All in One SEO, SAAI Knowledge fills in their llms.txt descriptions for these pages automatically
-* A REST export endpoint with incremental sync (`modified_after`), plus a full-dump JSONL/CSV download from the admin screen — ideal for feeding a support chatbot or RAG index
+* A REST export endpoint with incremental sync (`modified_after`) and cursor paging, plus a full-dump JSONL/CSV download from the admin screen — ideal for feeding a support chatbot or RAG index
 * The Markdown output, llms.txt index, and SEO-plugin integration are controlled by a single setting; the REST export endpoint and admin download aren't affected by it and are always available (the REST endpoint only ever returns already-public content; the admin download requires the same capability as the rest of Settings)
 
 = Extensible =
@@ -109,6 +109,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 6. Term auto-linking tooltip shown on hover.
 
 == Changelog ==
+
+= 1.1.0 =
+* Added: the RAG export REST endpoint can now be paged with a `cursor`. Each response has a `next_cursor` (with `format=jsonl`, the `X-SAAI-Next-Cursor` header): pass it back as `cursor` for the next page, until there is none. With `page`, content that was updated while a sync was running could make the next page skip an item that hadn't been exported yet, and incremental sync didn't pick it up later either. `page` still works, but use `cursor` for any sync of more than one page. For the next incremental sync, set `modified_after` to the time the previous one started, not to the last `updated_at` you received.
 
 = 1.0.5 =
 * Fixed: in the Markdown versions of your content (`?format=markdown` and the RAG export's `content_markdown`), inline code that directly follows other inline code, or a code block that directly follows inline code in a list item, is now separated from it by a space. Their backticks ran together, so none of them closed, and HTML in the code, such as `<script>`, was rendered as HTML. Inline code that contains two or more backticks in a row and starts a line is now preceded by a space written as the character reference `&#32;`, which isn't displayed: Python-Markdown's fenced_code extension could read such a line, for example one ending in `}`, as the start of a code block, so HTML in the code block that followed was rendered as HTML. The control characters U+0002 and U+0003 (for example, written in a post as `&#2;`) are now removed from text and code, because Python-Markdown deletes them before reading the Markdown: placed at the start of a line or between backticks, they got around the escaping above and the escaping of lines such as ~~~ (1.0.3). Run one full export to refresh records you have already imported; cached Markdown pages update on their own within a day.
