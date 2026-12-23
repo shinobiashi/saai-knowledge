@@ -764,6 +764,49 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The count query failing alone must be an error too: a total of 0 would
+	 * end the sync after its first page.
+	 */
+	public function test_failed_count_query_is_an_error() {
+		global $wpdb;
+
+		$this->create_post( 'saai_faq', 'One' );
+		$this->create_post( 'saai_faq', 'Two' );
+
+		$break = static function ( string $sql ): string {
+			return str_contains( $sql, 'FOUND_ROWS()' ) ? 'SELECT broken FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$response = $this->export( array( 'per_page' => 1 ) );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->assertSame( 500, $response->get_status() );
+	}
+
+	/**
+	 * A plugin dropping every post of a page must not end the sync there.
+	 */
+	public function test_cursor_continues_when_a_plugin_empties_the_first_page() {
+		$first = $this->create_post( 'saai_faq', 'One' );
+		$this->set_modified( $first, '-2 days' );
+		$second = $this->create_post( 'saai_faq', 'Two' );
+		$this->set_modified( $second, '-1 day' );
+
+		$drop = static function ( array $posts ) use ( $first ): array {
+			return $posts && $first === (int) $posts[0]->ID ? array() : $posts;
+		};
+
+		add_filter( 'posts_results', $drop );
+		$walked = $this->walk( array( 'per_page' => 1 ) );
+		remove_filter( 'posts_results', $drop );
+
+		$this->assertSame( array( $second ), $walked );
+	}
+
+	/**
 	 * The cursor must come from the row the query sorted, not from a cached
 	 * copy of the post: a date later than the sorted one would jump over
 	 * unread posts.
