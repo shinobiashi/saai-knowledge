@@ -1029,21 +1029,15 @@ class Test_Export_Log extends WP_UnitTestCase {
 	 * client to a full sync, even though the table itself is fine.
 	 */
 	public function test_a_failed_write_starts_the_log_over() {
-		global $wpdb;
-
 		$id = $this->create_post();
 
 		update_option( Export_Log::SINCE_OPTION, self::gmt( -10 * DAY_IN_SECONDS ) );
 
-		$break = static function ( string $sql ): string {
-			return 0 === stripos( $sql, 'REPLACE' ) ? 'REPLACE INTO' : $sql;
-		};
-
-		$suppressed = $wpdb->suppress_errors( true );
-		add_filter( 'query', $break );
-		wp_trash_post( $id );
-		remove_filter( 'query', $break );
-		$wpdb->suppress_errors( $suppressed );
+		$this->fail_writes_during(
+			static function () use ( $id ) {
+				wp_trash_post( $id );
+			}
+		);
 
 		$this->assertSame( Export_Log::EVENT_PUBLISHED, $this->event( $id ) );
 		$this->assertFalse( $this->log->is_ready() );
@@ -1054,6 +1048,59 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$this->assertTrue( $this->log->is_ready() );
 		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
 		$this->assertSame( mysql_to_rfc3339( get_option( Export_Log::SINCE_OPTION ) ), $this->deleted()->get_data()['complete_since'] );
+	}
+
+	/**
+	 * The other direction: the row that could not be written is the one that
+	 * takes a post out of the removed ones. Its old row would go on telling
+	 * clients to delete a post that is public, so the new log starts empty.
+	 */
+	public function test_a_failed_write_of_a_return_does_not_leave_the_post_listed() {
+		$id = $this->create_post();
+
+		wp_trash_post( $id );
+
+		$this->assertSame( array( $id ), $this->deleted_ids() );
+
+		$this->fail_writes_during(
+			static function () use ( $id ) {
+				wp_untrash_post( $id );
+				wp_publish_post( $id );
+			}
+		);
+
+		$this->assertSame( 'publish', get_post_status( $id ) );
+		$this->assertSame( Export_Log::EVENT_REMOVED, $this->event( $id ) );
+		$this->assertSame( 500, $this->deleted()->get_status() );
+
+		$this->log->maybe_install();
+
+		$this->assertSame( array(), $this->deleted_ids() );
+		$this->assertNull( $this->row( $id ) );
+		$this->assertContains( $id, $this->exported_ids() );
+	}
+
+	/**
+	 * Runs a callback while every write of a row fails.
+	 *
+	 * @param callable $callback What to run.
+	 */
+	private function fail_writes_during( callable $callback ): void {
+		global $wpdb;
+
+		$break = static function ( string $sql ): string {
+			return 0 === stripos( $sql, 'REPLACE' ) ? 'REPLACE INTO' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		try {
+			$callback();
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppressed );
+		}
 	}
 
 	/**
@@ -1140,6 +1187,73 @@ class Test_Export_Log extends WP_UnitTestCase {
 		update_option( Export_Log::SINCE_OPTION, 'garbage' );
 
 		$this->assertTrue( $this->log->install() );
+		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+	}
+
+	/**
+	 * Rows from before a restart can be wrong: a post trashed, then published
+	 * again while the plugin was inactive, still has its `removed` row. No
+	 * client needs them — one whose `modified_after` reaches that far back
+	 * does a full sync — so a log that starts over starts empty.
+	 */
+	public function test_a_log_that_starts_over_starts_empty() {
+		$republished = $this->create_post();
+		$trashed     = $this->create_post();
+
+		wp_trash_post( $trashed );
+
+		// What an activation finds: $republished was trashed before the
+		// plugin was deactivated, and published again while it was inactive.
+		$this->insert_row( $republished, self::gmt( -DAY_IN_SECONDS ) );
+
+		$this->assertEqualsCanonicalizing( array( $republished, $trashed ), $this->deleted_ids() );
+
+		// Not a restart: the option alone was lost, the rows are still right.
+		delete_option( Export_Log::SCHEMA_OPTION );
+
+		$this->assertTrue( $this->log->install() );
+		$this->assertCount( 2, $this->deleted_ids() );
+
+		$this->assertTrue( $this->log->install( true ) );
+
+		$this->assertSame( array(), $this->deleted_ids() );
+		$this->assertNull( $this->row( $trashed ) );
+		$this->assertContains( $republished, $this->exported_ids() );
+	}
+
+	/**
+	 * The rows could not be deleted: the log has no start until they are,
+	 * and the next install tries again.
+	 */
+	public function test_a_restart_that_cannot_empty_the_log_is_finished_later() {
+		global $wpdb;
+
+		$id = $this->create_post();
+
+		$this->insert_row( $id, self::gmt( -DAY_IN_SECONDS ) );
+
+		$break = static function ( string $sql ): string {
+			return 0 === stripos( $sql, 'DELETE FROM `' . Export_Log::table_name() . '`' ) ? 'DELETE FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		try {
+			$this->assertFalse( $this->log->install( true ) );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertFalse( $this->log->is_ready() );
+		$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+		$this->assertSame( 500, $this->deleted()->get_status() );
+
+		$this->log->maybe_install();
+
+		$this->assertTrue( $this->log->is_ready() );
+		$this->assertSame( array(), $this->deleted_ids() );
 		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
 	}
 

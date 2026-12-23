@@ -176,13 +176,19 @@ final class Export_Log {
 	 * Creates or updates the table and records since when the log is
 	 * complete.
 	 *
-	 * That time moves to now whenever changes may have gone unrecorded
-	 * before: the table didn't exist, the plugin was inactive ($restart,
-	 * from the activation hook), or a row could not be written (record()
-	 * then removes the stored time).
+	 * The log starts over, from now, whenever changes may have gone
+	 * unrecorded before: the table didn't exist, the plugin was inactive
+	 * ($restart, from the activation hook), or a row could not be written
+	 * (record() then removes the stored time).
+	 *
+	 * Starting over also empties the table. A row from before can be wrong
+	 * — a post trashed, then published again unrecorded, still has its
+	 * `removed` row, and the list would go on telling clients to delete a
+	 * post that is public — and no client needs one: whoever asks that far
+	 * back is told to do a full sync.
 	 *
 	 * @param bool $restart Whether the log starts over from now.
-	 * @return bool Whether the table exists afterwards.
+	 * @return bool Whether the table is installed and, if it had to, the log has started over.
 	 */
 	public function install( bool $restart = false ): bool {
 		$existed = $this->table_exists();
@@ -197,6 +203,16 @@ final class Export_Log {
 		}
 
 		if ( $restart || ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
+			// Without its start the log is complete from no time at all, so
+			// a failure below is finished by the next install().
+			delete_option( self::SINCE_OPTION );
+
+			if ( ! $this->delete_rows() ) {
+				$this->reset();
+
+				return false;
+			}
+
 			update_option( self::SINCE_OPTION, gmdate( 'Y-m-d H:i:s' ), false );
 		}
 
@@ -230,6 +246,19 @@ final class Export_Log {
 			PRIMARY KEY  (post_id),
 			KEY event_changed (event,changed_gmt,post_id)
 		) {$collate};";
+	}
+
+	/**
+	 * Deletes every row. DELETE, not TRUNCATE: that one commits the
+	 * transaction it runs in.
+	 *
+	 * @return bool Whether the rows are gone.
+	 */
+	private function delete_rows(): bool {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the plugin's own table; its rows are never cached.
+		return false !== $wpdb->query( $wpdb->prepare( 'DELETE FROM %i', self::table_name() ) );
 	}
 
 	/**
@@ -360,7 +389,8 @@ final class Export_Log {
 		if ( false === $written ) {
 			// This change is lost, so the log is not complete any more.
 			// Without its start, complete_since() answers "now" and the
-			// next install() begins a new log: clients do a full sync.
+			// next install() begins a new, empty log: clients do a full
+			// sync.
 			delete_option( self::SINCE_OPTION );
 			$this->reset();
 			return;
