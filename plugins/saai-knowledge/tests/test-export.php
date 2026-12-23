@@ -797,22 +797,38 @@ class Test_Export extends WP_UnitTestCase {
 	/**
 	 * Only what is in the export, and of the types asked for: not a post that
 	 * left again, one with a password, or one of another type.
+	 *
+	 * Nor a post the log still has as entered while it is not public any
+	 * more — a change that went past the hooks, here written straight to the
+	 * table. The end of a sync is read from the posts, by the conditions of
+	 * the export itself, and not from the log's rows alone.
 	 */
 	public function test_the_end_of_a_sync_has_only_what_is_in_the_export() {
+		global $wpdb;
+
 		list( $first, $second ) = $this->create_two_old_posts();
 
 		$trashed   = $this->schedule_post( 'saai_faq', 'Trashed' );
 		$protected = $this->schedule_post( 'saai_faq', 'Protected', '-10 days', array( 'post_password' => 'secret' ) );
 		$other     = $this->schedule_post( 'saai_kb', 'Other type' );
 		$kept      = $this->schedule_post( 'saai_faq', 'Kept' );
+		$unhooked  = array(
+			'post_password' => $this->schedule_post( 'saai_faq', 'Password by SQL' ),
+			'post_status'   => $this->schedule_post( 'saai_faq', 'Draft by SQL' ),
+		);
 
-		$publish = static function ( int $page ) use ( $trashed, $protected, $other, $kept ): void {
+		$publish = static function ( int $page ) use ( $wpdb, $trashed, $protected, $other, $kept, $unhooked ): void {
 			if ( 1 === $page ) {
-				foreach ( array( $trashed, $protected, $other, $kept ) as $id ) {
+				foreach ( array_merge( array( $trashed, $protected, $other, $kept ), array_values( $unhooked ) ) as $id ) {
 					wp_publish_post( $id );
 				}
 
 				wp_trash_post( $trashed );
+
+				foreach ( $unhooked as $column => $id ) {
+					$wpdb->update( $wpdb->posts, array( $column => 'post_password' === $column ? 'secret' : 'draft' ), array( 'ID' => $id ) );
+					clean_post_cache( $id );
+				}
 			}
 		};
 
@@ -824,7 +840,10 @@ class Test_Export extends WP_UnitTestCase {
 			$publish
 		);
 
+		$entered = $wpdb->get_col( $wpdb->prepare( 'SELECT post_id FROM %i WHERE event = %s ORDER BY post_id', Export_Log::table_name(), Export_Log::EVENT_PUBLISHED ) );
+
 		$this->assertSame( 'publish', get_post_status( $protected ) );
+		$this->assertSame( array(), array_diff( array_map( 'strval', $unhooked ), $entered ) );
 		$this->assertSame( array( $first, $second, $kept ), $walked );
 	}
 
@@ -1130,8 +1149,13 @@ class Test_Export extends WP_UnitTestCase {
 
 	/**
 	 * The time a post entered is read with the post, for the cursor. It must
-	 * not stay on the post: not for a saai_export_record callback, and not in
-	 * the object cache.
+	 * not stay on the post: not for another plugin's posts_results or
+	 * the_posts callback, and not for a saai_export_record callback.
+	 *
+	 * Nor may it reach the object cache. The export itself caches nothing
+	 * here, so the callback below stands in for a plugin that caches the
+	 * posts it is given: without one, the cache has no way to get the field
+	 * and the assertion on it could not fail.
 	 */
 	public function test_the_end_of_a_sync_leaves_the_posts_as_they_are() {
 		$this->create_two_old_posts();
@@ -1139,12 +1163,25 @@ class Test_Export extends WP_UnitTestCase {
 		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
 		$seen      = array();
 		$filter    = static function ( $record, $post ) use ( &$seen ) {
-			$seen[ $post->ID ] = array_keys( get_object_vars( $post ) );
+			$seen['saai_export_record'][ $post->ID ] = array_keys( get_object_vars( $post ) );
 
 			return $record;
 		};
+		$watch     = static function ( $posts ) use ( &$seen ) {
+			foreach ( (array) $posts as $post ) {
+				$seen[ current_filter() ][ $post->ID ] = array_keys( get_object_vars( $post ) );
+			}
+
+			$cached = (array) $posts;
+
+			update_post_cache( $cached );
+
+			return $posts;
+		};
 
 		add_filter( 'saai_export_record', $filter, 10, 2 );
+		add_filter( 'posts_results', $watch );
+		add_filter( 'the_posts', $watch );
 		$this->walk(
 			array( 'per_page' => 1 ),
 			static function ( int $page ) use ( $scheduled, &$seen ): void {
@@ -1153,18 +1190,33 @@ class Test_Export extends WP_UnitTestCase {
 				}
 
 				// Only the last read of the post counts: the one at the end.
+				// Out of the cache first, where publishing it left a copy
+				// that the export's own would not replace.
 				if ( 2 === $page ) {
 					$seen = array();
+
+					clean_post_cache( $scheduled );
 				}
 			}
 		);
 		remove_filter( 'saai_export_record', $filter, 10 );
+		remove_filter( 'posts_results', $watch );
+		remove_filter( 'the_posts', $watch );
 
 		$expected = array_keys( get_object_vars( new WP_Post( (object) array( 'filter' => 'raw' ) ) ) );
+		$cached   = wp_cache_get( $scheduled, 'posts' );
+		$hooks    = array_keys( $seen );
 
-		$this->assertSame( array( $scheduled ), array_keys( $seen ) );
-		$this->assertSame( array(), array_diff( $seen[ $scheduled ], $expected ) );
-		$this->assertSame( array(), array_diff( array_keys( get_object_vars( get_post( $scheduled ) ) ), $expected ) );
+		sort( $hooks );
+
+		$this->assertIsObject( $cached );
+		$this->assertSame( array(), array_diff( array_keys( get_object_vars( $cached ) ), $expected ) );
+		$this->assertSame( array( 'posts_results', 'saai_export_record', 'the_posts' ), $hooks );
+
+		foreach ( $seen as $hook => $posts ) {
+			$this->assertSame( array( $scheduled ), array_keys( $posts ), $hook );
+			$this->assertSame( array(), array_diff( $posts[ $scheduled ], $expected ), $hook );
+		}
 	}
 
 	/**

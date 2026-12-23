@@ -819,11 +819,12 @@ final class Export {
 	 * for it when there is any. A post published ahead of the cursor comes
 	 * in both parts, and the client keeps one record per id (PR #129 G1-1).
 	 *
-	 * Two things are still left to the next sync, whose `modified_after` is
-	 * earlier than this sync's start: what enters after the last page was
-	 * read, and a post entering in the very second the last post of a page
-	 * of the second part entered in, with a lower ID than that post, after
-	 * the page was read.
+	 * Still left to the next sync, whose `modified_after` is earlier than
+	 * this sync's start: what enters after the last page was read; a post
+	 * entering in the very second the last post of a page of the second part
+	 * entered in, with a lower ID than that post, after the page was read;
+	 * and a post updated after the last page of the first part was read —
+	 * the second part has what entered, not what changed.
 	 *
 	 * @param string[] $type_keys      Type keys to include, see post_types(). Empty means no results.
 	 * @param string   $modified_after ISO 8601 date-time, or '' for no lower bound.
@@ -917,14 +918,19 @@ final class Export {
 		// posts_results/the_posts callback can drop some: judging by what is
 		// left after those would end the sync early.
 		// The error is read here too, before a later query clears it.
-		$rows     = array();
-		$db_error = '';
-		$capture  = static function ( $posts, $query ) use ( &$rows, &$db_error ) {
+		$rows       = array();
+		$db_error   = '';
+		$entered_at = array();
+		$capture    = static function ( $posts, $query ) use ( &$rows, &$db_error, &$entered_at ) {
 			if ( $query->get( 'saai_export_query' ) ) {
 				global $wpdb;
 
 				$rows     = array_values( (array) $posts );
 				$db_error = (string) $wpdb->last_error;
+
+				// Off the posts before another plugin's posts_results or
+				// the_posts callback sees them: see ENTERED_FIELD.
+				$entered_at = self::take_entered_times( $rows );
 			}
 
 			return $posts;
@@ -954,9 +960,6 @@ final class Export {
 
 			return $failed;
 		}
-
-		// Off the posts before anything else sees them: see ENTERED_FIELD.
-		$entered_at = $this->take_entered_times( $rows ) + $this->take_entered_times( (array) $wp_query->posts );
 
 		// Not max_num_pages: core divides by posts_per_page, which another
 		// plugin may have changed.
@@ -1035,8 +1038,9 @@ final class Export {
 	/**
 	 * Takes the time each post entered the export off the rows of the export
 	 * query (ENTERED_FIELD) and returns it by post ID. Left on the posts, it
-	 * would reach saai_export_record callbacks and the object cache as if it
-	 * were a field of the post.
+	 * would reach other plugins' posts_results and the_posts callbacks,
+	 * saai_export_record callbacks and the object cache as if it were a
+	 * field of the post.
 	 *
 	 * Read with get_object_vars(): WP_Post answers a property it doesn't have
 	 * from the post's meta.
@@ -1044,7 +1048,7 @@ final class Export {
 	 * @param array<int, mixed> $posts Rows of the export query.
 	 * @return array<int, string> UTC "Y-m-d H:i:s" by post ID. Empty for the first part of a sync.
 	 */
-	private function take_entered_times( array $posts ): array {
+	private static function take_entered_times( array $posts ): array {
 		$entered_at = array();
 
 		foreach ( $posts as $post ) {
