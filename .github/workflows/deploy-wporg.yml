@@ -48,7 +48,7 @@ jobs:
       commit: ${{ steps.tag.outputs.commit }}
       sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: v${{ github.event.inputs.version }}
           persist-credentials: false
@@ -72,9 +72,10 @@ jobs:
 
       # No npm cache. The cache is saved by other workflows' runs, and this
       # ZIP is what WordPress.org hands to every site that updates. No
-      # cache: 'npm', and package-manager-cache: false, because v5 turns
-      # the cache on by itself once package.json has a packageManager field.
-      - uses: actions/setup-node@v5
+      # cache: 'npm', and package-manager-cache: false, because setup-node
+      # turns the cache on by itself once package.json names npm in
+      # packageManager or devEngines.packageManager.
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -109,7 +110,7 @@ jobs:
     steps:
       # Only for ASSETS_DIR: the listing assets come from the tag in git,
       # not through the build job.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ github.event.inputs.version }}
           persist-credentials: false

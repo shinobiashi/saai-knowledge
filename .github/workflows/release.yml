@@ -38,15 +38,16 @@ jobs:
     outputs:
       sha256: ${{ steps.zip.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       # No npm cache. The cache is saved by other workflows' runs, and this
       # ZIP is attached to the public release. No cache: 'npm', and
-      # package-manager-cache: false, because v5 turns the cache on by
-      # itself once package.json has a packageManager field.
-      - uses: actions/setup-node@v5
+      # package-manager-cache: false, because setup-node turns the cache on
+      # by itself once package.json names npm in packageManager or
+      # devEngines.packageManager.
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           package-manager-cache: false
