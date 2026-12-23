@@ -1224,6 +1224,20 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The JSONL body must be sent after core's CORS headers, which use the
+	 * same hook: once the body has started, they can't be sent any more.
+	 */
+	public function test_jsonl_body_is_served_after_the_cors_headers() {
+		$export = new Export();
+		$export->register();
+
+		$cors = has_filter( 'rest_pre_serve_request', 'rest_send_cors_headers' );
+
+		$this->assertIsInt( $cors );
+		$this->assertGreaterThan( $cors, has_filter( 'rest_pre_serve_request', array( $export, 'maybe_serve_jsonl' ) ) );
+	}
+
+	/**
 	 * The maybe_serve_jsonl() filter must be a no-op for any other route or for
 	 * format=json on this same route — it only ever intercepts its own
 	 * route's jsonl responses.

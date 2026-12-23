@@ -129,7 +129,9 @@ final class Export {
 	 */
 	public function register(): void {
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
-		add_filter( 'rest_pre_serve_request', array( $this, 'maybe_serve_jsonl' ), 10, 4 );
+		// After core's rest_send_cors_headers() on this same hook (priority 10,
+		// but added later): the JSONL body must not go out before its headers.
+		add_filter( 'rest_pre_serve_request', array( $this, 'maybe_serve_jsonl' ), 20, 4 );
 		add_filter( 'rest_exposed_cors_headers', array( $this, 'expose_next_cursor_header' ), 10, 2 );
 
 		if ( is_admin() ) {
