@@ -64,7 +64,8 @@ final class Export_Log {
 
 	/**
 	 * Option holding the UTC date-time the log has been complete since: the
-	 * table's creation, or the plugin's last activation.
+	 * last time it started (see install()). Absent while the log is stopped
+	 * (see stop()). Autoloaded: is_ready() reads it on every request.
 	 *
 	 * @var string
 	 */
@@ -139,12 +140,14 @@ final class Export_Log {
 	}
 
 	/**
-	 * Whether the table has been installed, as far as this site knows.
+	 * Whether the log is running: the table is installed, as far as this
+	 * site knows, and the log has a start.
 	 *
 	 * @return bool
 	 */
 	public function is_ready(): bool {
-		return (string) self::SCHEMA_VERSION === (string) get_option( self::SCHEMA_OPTION );
+		return (string) self::SCHEMA_VERSION === (string) get_option( self::SCHEMA_OPTION )
+			&& self::is_datetime( get_option( self::SINCE_OPTION ) );
 	}
 
 	/**
@@ -154,7 +157,9 @@ final class Export_Log {
 	 * added to a network the plugin is already active on.
 	 *
 	 * A failed install (a database user that may not create tables) is
-	 * tried again an hour later, not on every request.
+	 * tried again an hour later, not on every request. A change in that
+	 * hour is not recorded and stops the log (record()), so the install
+	 * that succeeds starts it over.
 	 */
 	public function maybe_install(): void {
 		if ( $this->is_ready() ) {
@@ -178,8 +183,10 @@ final class Export_Log {
 	 *
 	 * The log starts over, from now, whenever changes may have gone
 	 * unrecorded before: the table didn't exist, the plugin was inactive
-	 * ($restart, from the activation hook), or a row could not be written
-	 * (record() then removes the stored time).
+	 * ($restart, from the activation hook), or the log was stopped — see
+	 * stop() — because a row was not written. An install that fails doesn't
+	 * stop the log by itself: if nothing changes until one succeeds, the
+	 * log is still complete.
 	 *
 	 * Starting over also empties the table. A row from before can be wrong
 	 * — a post trashed, then published again unrecorded, still has its
@@ -191,6 +198,12 @@ final class Export_Log {
 	 * @return bool Whether the table is installed and, if it had to, the log has started over.
 	 */
 	public function install( bool $restart = false ): bool {
+		if ( $restart ) {
+			// Before anything below can fail: a restart that doesn't get
+			// through is then finished by the next request's install.
+			$this->stop();
+		}
+
 		$existed = $this->table_exists();
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -202,18 +215,15 @@ final class Export_Log {
 			return false;
 		}
 
-		if ( $restart || ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
-			// Without its start the log is complete from no time at all, so
-			// a failure below is finished by the next install().
-			delete_option( self::SINCE_OPTION );
+		if ( ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
+			// A table that is new has no history, whatever the option says.
+			$this->stop();
 
 			if ( ! $this->delete_rows() ) {
-				$this->reset();
-
 				return false;
 			}
 
-			update_option( self::SINCE_OPTION, gmdate( 'Y-m-d H:i:s' ), false );
+			update_option( self::SINCE_OPTION, gmdate( 'Y-m-d H:i:s' ), true );
 		}
 
 		update_option( self::SCHEMA_OPTION, (string) self::SCHEMA_VERSION, true );
@@ -283,13 +293,30 @@ final class Export_Log {
 	}
 
 	/**
-	 * Forgets that the table is installed, so the next request checks it
-	 * again and creates it if it is gone. Called after a failed query: a
-	 * site moved without its custom tables keeps the option but not the
-	 * table. A table that is still there keeps its rows and its start.
+	 * Stops the log, by taking its start away: nothing is written or listed
+	 * until the next request installs it again, and that install starts it
+	 * over. For whenever a change was, or may be, not recorded.
+	 *
+	 * The log runs only while it has a start. Were the start kept, a time
+	 * without recording — the hour before a failed install is tried again,
+	 * the rest of a long-running process — would end up inside a log that
+	 * says it is complete.
 	 */
-	public function reset(): void {
-		delete_option( self::SCHEMA_OPTION );
+	private function stop(): void {
+		delete_option( self::SINCE_OPTION );
+	}
+
+	/**
+	 * After a query on the table failed: stops the log when the table is
+	 * gone. A site moved without its custom tables keeps both options, and
+	 * this is what has the next request create the table. A table that is
+	 * still there had a passing failure, and a failed read lost nothing:
+	 * the log stays as it is.
+	 */
+	public function check_table(): void {
+		if ( ! $this->table_exists() ) {
+			$this->stop();
+		}
 	}
 
 	/**
@@ -369,6 +396,11 @@ final class Export_Log {
 	 */
 	private function record( int $post_id, string $post_type, string $event ): void {
 		if ( ! $this->is_ready() ) {
+			// Not recorded. The start is usually gone already, but not in a
+			// process that began before another request started the log
+			// again: stop() asks the database, not this process's cache.
+			$this->stop();
+
 			return;
 		}
 
@@ -387,12 +419,11 @@ final class Export_Log {
 		);
 
 		if ( false === $written ) {
-			// This change is lost, so the log is not complete any more.
-			// Without its start, complete_since() answers "now" and the
-			// next install() begins a new, empty log: clients do a full
+			// This change is lost, so the log is not complete any more: the
+			// next install() begins a new, empty one, and clients do a full
 			// sync.
-			delete_option( self::SINCE_OPTION );
-			$this->reset();
+			$this->stop();
+
 			return;
 		}
 
@@ -400,8 +431,9 @@ final class Export_Log {
 	}
 
 	/**
-	 * Deletes the rows older than RETENTION_DAYS, at most once an hour per
-	 * instance: emptying a trash of a thousand posts writes a thousand rows.
+	 * Deletes the rows older than RETENTION_DAYS, once per instance — per
+	 * request, that is, and once an hour in a long-running process: moving a
+	 * thousand posts to the trash in one request writes a thousand rows.
 	 * Done while writing, the only time the table grows, so the plugin needs
 	 * no cron job for it.
 	 */
@@ -475,7 +507,7 @@ final class Export_Log {
 
 		// An empty list would read as "nothing was removed".
 		if ( '' !== (string) $wpdb->last_error || ! is_array( $rows ) ) {
-			$this->reset();
+			$this->check_table();
 
 			return $unavailable;
 		}
@@ -499,8 +531,8 @@ final class Export_Log {
 	 * or older than this table) or have expired, so a client whose
 	 * `modified_after` is earlier has to do a full sync.
 	 *
-	 * Now, when the stored time is unusable: that sends every client to a
-	 * full sync, the safe side.
+	 * Now, when there is no usable start (the log is stopped): that sends
+	 * every client to a full sync, the safe side.
 	 *
 	 * @return string
 	 */

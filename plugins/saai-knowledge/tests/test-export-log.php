@@ -235,15 +235,20 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Runs a callback and returns the SQL it issued that names the log's table.
+	 * Runs a callback and returns the SQL it issued that names the log's
+	 * table (not the two options named after it: a change that isn't
+	 * recorded looks the log's start up in the options table).
 	 *
 	 * @param callable $callback The code to watch.
 	 * @return string[]
 	 */
 	private function log_queries_during( callable $callback ): array {
+		global $wpdb;
+
 		$queries = array();
-		$capture = static function ( $sql ) use ( &$queries ) {
-			if ( str_contains( (string) $sql, Export_Log::TABLE ) ) {
+		$options = $wpdb->options;
+		$capture = static function ( $sql ) use ( &$queries, $options ) {
+			if ( str_contains( (string) $sql, Export_Log::TABLE ) && ! str_contains( (string) $sql, $options ) ) {
 				$queries[] = (string) $sql;
 			}
 
@@ -705,7 +710,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 				array(
 					'id'         => $trashed,
 					'type'       => 'faq',
-					'deleted_at' => '2026-03-04T05:06:07',
+					'deleted_at' => '2026-03-04T05:06:07Z',
 				),
 			),
 			$data['deleted']
@@ -849,7 +854,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 		$this->assertTrue( $served );
 		$this->assertSame(
-			'{"id":41,"type":"kb","deleted_at":"2026-06-01T00:00:00"}' . "\n" . '{"id":42,"type":"faq","deleted_at":"2026-06-02T00:00:00"}' . "\n",
+			'{"id":41,"type":"kb","deleted_at":"2026-06-01T00:00:00Z"}' . "\n" . '{"id":42,"type":"faq","deleted_at":"2026-06-02T00:00:00Z"}' . "\n",
 			$body
 		);
 
@@ -857,7 +862,8 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 		$this->assertSame( '20260602000000-42', $headers['X-SAAI-Next-Cursor'] );
 		$this->assertSame( $response->get_data()['complete_since'], $headers['X-SAAI-Complete-Since'] );
-		$this->assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/', $headers['X-SAAI-Complete-Since'] );
+		// UTC, and marked as such: a client compares it with a time of its own.
+		$this->assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $headers['X-SAAI-Complete-Since'] );
 
 		// The JSON response of the same route is left to core.
 		$json = $this->deleted_request();
@@ -919,7 +925,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 		update_option( Export_Log::SINCE_OPTION, $recent );
 
 		$this->assertSame( $recent, $this->log->complete_since() );
-		$this->assertSame( mysql_to_rfc3339( $recent ), $this->deleted()->get_data()['complete_since'] );
+		$this->assertSame( mysql_to_rfc3339( $recent ) . 'Z', $this->deleted()->get_data()['complete_since'] );
 
 		update_option( Export_Log::SINCE_OPTION, self::gmt( -200 * DAY_IN_SECONDS ) );
 
@@ -938,8 +944,9 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Expired rows go when a row is written, at most once an hour per
-	 * instance: emptying a large trash must not run one DELETE per post.
+	 * Expired rows go when a row is written, once per instance (once an
+	 * hour in a long-running process): moving many posts to the trash in
+	 * one request must not run one DELETE per post.
 	 */
 	public function test_expired_rows_are_deleted_while_writing() {
 		$post = get_post( $this->create_post() );
@@ -996,11 +1003,100 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A failed read is an error too, and has the next request check the table.
+	 * A change made while the log waits to try a failed install again is
+	 * not recorded. The log has to lose its start there and then: the
+	 * install that succeeds an hour later would otherwise carry on a log
+	 * that says it is complete, with that change missing from it.
 	 */
-	public function test_a_failed_read_is_an_error_and_resets_the_schema() {
+	public function test_a_change_missed_while_an_install_waits_starts_the_log_over() {
+		$id = $this->create_post();
+
+		$this->insert_row( 71, self::gmt( -5 * DAY_IN_SECONDS ) );
+
+		update_option( Export_Log::SINCE_OPTION, self::gmt( -10 * DAY_IN_SECONDS ) );
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() + HOUR_IN_SECONDS ) );
+
+		wp_trash_post( $id );
+
+		$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() - 1 ) );
+		$this->log->maybe_install();
+
+		$this->assertTrue( $this->log->is_ready() );
+		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+		// Empty: the trashed post never got a row, and the rows from before
+		// went with the old start.
+		$this->assertSame( array(), $this->deleted_ids() );
+		$this->assertNull( $this->row( 71 ) );
+	}
+
+	/**
+	 * A failed install doesn't stop the log by itself: when nothing the
+	 * export returns changed until one succeeds, nothing is missing, and no
+	 * client has to sync in full.
+	 */
+	public function test_an_install_that_waited_with_nothing_missed_keeps_the_log() {
+		$since = self::gmt( -10 * DAY_IN_SECONDS );
+
+		$this->insert_row( 71, self::gmt( -5 * DAY_IN_SECONDS ) );
+
+		update_option( Export_Log::SINCE_OPTION, $since );
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() + HOUR_IN_SECONDS ) );
+
+		// Neither was ever in the export: a draft, and a post of another type.
+		wp_trash_post( $this->create_post( 'saai_faq', array( 'post_status' => 'draft' ) ) );
+		wp_trash_post( self::factory()->post->create() );
+
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() - 1 ) );
+		$this->log->maybe_install();
+
+		$this->assertTrue( $this->log->is_ready() );
+		$this->assertSame( $since, get_option( Export_Log::SINCE_OPTION ) );
+		$this->assertSame( array( 71 ), $this->deleted_ids() );
+	}
+
+	/**
+	 * A process that began while the log was stopped goes on seeing it
+	 * stopped after another request has started it again, and records
+	 * nothing. Its changes are missing from the new log, so it has to stop
+	 * that one too — in the database, where the new start is, and not in
+	 * its own view of the options.
+	 */
+	public function test_a_change_missed_by_a_process_with_an_old_view_stops_the_new_log() {
 		global $wpdb;
 
+		$id      = $this->create_post();
+		$started = static function () use ( $wpdb ) {
+			return $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, Export_Log::SINCE_OPTION ) );
+		};
+
+		// This process's view: no start. The database: started again.
+		$alloptions = wp_load_alloptions();
+		unset( $alloptions[ Export_Log::SINCE_OPTION ] );
+		wp_cache_set( 'alloptions', $alloptions, 'options' );
+		wp_cache_delete( Export_Log::SINCE_OPTION, 'options' );
+		wp_cache_set( 'notoptions', array( Export_Log::SINCE_OPTION => true ) + (array) wp_cache_get( 'notoptions', 'options' ), 'options' );
+
+		$this->assertFalse( $this->log->is_ready() );
+		$this->assertNotNull( $started() );
+
+		wp_trash_post( $id );
+
+		$this->assertSame( Export_Log::EVENT_PUBLISHED, $this->event( $id ) );
+		$this->assertNull( $started() );
+	}
+
+	/**
+	 * A failed read is an error too. With the table still there it was a
+	 * passing failure, and a read loses nothing: the log stays as it is.
+	 */
+	public function test_a_failed_read_is_an_error_and_leaves_the_log_as_it_is() {
+		global $wpdb;
+
+		$since = self::gmt( -10 * DAY_IN_SECONDS );
+
+		update_option( Export_Log::SINCE_OPTION, $since );
 		$this->insert_row( 71, '2026-06-01 00:00:00' );
 
 		$break = static function ( string $sql ): string {
@@ -1015,12 +1111,36 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'saai_export_log_unavailable', $response->get_data()['code'] );
-		$this->assertFalse( get_option( Export_Log::SCHEMA_OPTION ) );
-
-		$this->log->maybe_install();
-
 		$this->assertTrue( $this->log->is_ready() );
+		$this->assertSame( $since, get_option( Export_Log::SINCE_OPTION ) );
 		$this->assertSame( array( 71 ), $this->deleted_ids() );
+	}
+
+	/**
+	 * A read that fails because the table is gone (a site moved without its
+	 * custom tables: both options still say the log is running) stops the
+	 * log. The next request then creates the table, and the log starts from
+	 * there.
+	 */
+	public function test_a_read_from_a_missing_table_stops_the_log() {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$this->without_the_table(
+			function () {
+				$this->assertTrue( $this->log->is_ready() );
+
+				$this->assertSame( 500, $this->deleted()->get_status() );
+				$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+				$this->assertFalse( $this->log->is_ready() );
+
+				$this->log->maybe_install();
+
+				$this->assertTrue( $this->log->is_ready() );
+				$this->assertTrue( $this->table_exists() );
+				$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+				$this->assertSame( array(), $this->deleted_ids() );
+			}
+		);
 	}
 
 	/**
@@ -1047,7 +1167,7 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 		$this->assertTrue( $this->log->is_ready() );
 		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
-		$this->assertSame( mysql_to_rfc3339( get_option( Export_Log::SINCE_OPTION ) ), $this->deleted()->get_data()['complete_since'] );
+		$this->assertSame( mysql_to_rfc3339( get_option( Export_Log::SINCE_OPTION ) ) . 'Z', $this->deleted()->get_data()['complete_since'] );
 	}
 
 	/**
@@ -1219,6 +1339,86 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->deleted_ids() );
 		$this->assertNull( $this->row( $trashed ) );
 		$this->assertContains( $republished, $this->exported_ids() );
+	}
+
+	/**
+	 * The activation's restart fails before it gets anywhere: the database
+	 * doesn't answer for the table at that moment. What was missed while
+	 * the plugin was inactive is still missed, so the start has to be gone
+	 * before the first step that can fail, and the next request finishes
+	 * the restart.
+	 */
+	public function test_a_restart_that_fails_at_once_is_finished_by_the_next_request() {
+		global $wpdb;
+
+		// Trashed before the plugin was deactivated, published again while
+		// it was inactive.
+		$republished = $this->create_post();
+
+		$this->insert_row( $republished, self::gmt( -5 * DAY_IN_SECONDS ) );
+		update_option( Export_Log::SINCE_OPTION, self::gmt( -10 * DAY_IN_SECONDS ) );
+
+		// Every statement on the table fails. CREATE too: dbDelta() would
+		// take the failed DESCRIBE for a missing table, and the test suite
+		// would turn its CREATE into a temporary table that hides the real
+		// one, row and all.
+		$table = Export_Log::table_name();
+		$break = static function ( string $sql ) use ( $table ): string {
+			return str_contains( $sql, $table ) ? 'BROKEN' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break, PHP_INT_MAX );
+
+		try {
+			$this->assertFalse( $this->log->install( true ) );
+		} finally {
+			remove_filter( 'query', $break, PHP_INT_MAX );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertNotNull( $this->row( $republished ) );
+		$this->assertFalse( $this->log->is_ready() );
+		$this->assertSame( 500, $this->deleted()->get_status() );
+
+		$this->log->maybe_install();
+
+		$this->assertTrue( $this->log->is_ready() );
+		$this->assertSame( array(), $this->deleted_ids() );
+		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+	}
+
+	/**
+	 * A table that had to be created has no history, whatever start the
+	 * options still hold (a site moved without its custom tables, with the
+	 * schema option lost on the way). The old start goes before anything
+	 * else: if the install stops halfway, the next one must not find a
+	 * table that exists and a start that looks fine.
+	 */
+	public function test_a_new_table_never_carries_an_old_start() {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$this->without_the_table(
+			function () {
+				delete_option( Export_Log::SCHEMA_OPTION );
+
+				$break = static function ( string $sql ): string {
+					return 0 === stripos( $sql, 'DELETE FROM `' . Export_Log::table_name() . '`' ) ? 'DELETE FROM' : $sql;
+				};
+
+				add_filter( 'query', $break );
+
+				try {
+					$this->assertFalse( $this->log->install() );
+				} finally {
+					remove_filter( 'query', $break );
+				}
+
+				$this->assertTrue( $this->table_exists() );
+				$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+				$this->assertFalse( $this->log->is_ready() );
+			}
+		);
 	}
 
 	/**

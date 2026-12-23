@@ -247,7 +247,7 @@ final class Export {
 				'validate_callback' => 'rest_validate_request_arg',
 			),
 			'modified_after' => array(
-				'description'       => __( 'Only include content modified at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
+				'description'       => __( 'Only include content modified or published at or after this ISO 8601 date-time, for incremental sync. Inclusive: pass the time your previous sync started, minus a few minutes to allow for clock differences, and de-duplicate by id.', 'saai-knowledge' ),
 				'type'              => 'string',
 				'format'            => 'date-time',
 				'default'           => '',
@@ -405,11 +405,11 @@ final class Export {
 			$deleted[] = array(
 				'id'         => $row['id'],
 				'type'       => $type_keys[ $row['post_type'] ] ?? '',
-				'deleted_at' => mysql_to_rfc3339( $row['changed_gmt'] ),
+				'deleted_at' => self::utc_datetime( $row['changed_gmt'] ),
 			);
 		}
 
-		$complete_since = mysql_to_rfc3339( $this->log->complete_since() );
+		$complete_since = self::utc_datetime( $this->log->complete_since() );
 
 		$response = rest_ensure_response(
 			array(
@@ -427,6 +427,20 @@ final class Export {
 		}
 
 		return $response;
+	}
+
+	/**
+	 * A UTC "Y-m-d H:i:s" as the deleted route writes it: ISO 8601 with the
+	 * "Z". A client compares `complete_since` with a time of its own, and a
+	 * date-time without an offset reads as local time to many parsers
+	 * (JavaScript's Date among them). The export's `updated_at` has no "Z":
+	 * it is older than this route, and nothing is compared with it.
+	 *
+	 * @param string $mysql_gmt UTC "Y-m-d H:i:s".
+	 * @return string
+	 */
+	private static function utc_datetime( string $mysql_gmt ): string {
+		return mysql_to_rfc3339( $mysql_gmt ) . 'Z';
 	}
 
 	/**
@@ -769,9 +783,10 @@ final class Export {
 
 		// Without this, a failed query would look like the end of the sync.
 		if ( '' !== $db_error ) {
-			// The log's table may be the reason: have the next request check it.
+			// The log's table may be the reason: if it is gone, the next
+			// request creates it.
 			if ( $query_args['saai_export_log'] && '' !== $query_args['saai_export_after'] ) {
-				$this->log->reset();
+				$this->log->check_table();
 			}
 
 			return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
@@ -1454,7 +1469,7 @@ final class Export {
 					'type'        => array( 'string', 'null' ),
 				),
 				'complete_since' => array(
-					'description' => __( 'The list is complete from this date-time on. If your modified_after is earlier, do a full sync instead.', 'saai-knowledge' ),
+					'description' => __( 'The list is complete from this date-time (UTC) on. If your modified_after is earlier, do a full sync instead.', 'saai-knowledge' ),
 					'type'        => 'string',
 					'format'      => 'date-time',
 				),
@@ -1467,8 +1482,9 @@ final class Export {
 							'id'         => array( 'type' => 'integer' ),
 							'type'       => array( 'type' => 'string' ),
 							'deleted_at' => array(
-								'type'   => 'string',
-								'format' => 'date-time',
+								'description' => __( 'When the content stopped being public (UTC).', 'saai-knowledge' ),
+								'type'        => 'string',
+								'format'      => 'date-time',
 							),
 						),
 					),

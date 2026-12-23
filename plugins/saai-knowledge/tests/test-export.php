@@ -669,35 +669,83 @@ class Test_Export extends WP_UnitTestCase {
 
 	/**
 	 * A failing lookup in the log is an error like any other failed query,
-	 * and makes the next request check the table: on a site moved without
-	 * it, the option still says it is installed.
+	 * and has the log's table looked at: on a site moved without it, the
+	 * options still say the log is running. Here the table is there, so the
+	 * log stays as it is.
 	 */
 	public function test_failed_log_lookup_is_an_error_and_has_the_table_checked() {
 		global $wpdb;
 
 		$this->create_post( 'saai_faq', 'One' );
 
-		$break = static function ( string $sql ): string {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$checks = 0;
+		$break  = static function ( string $sql ) use ( &$checks ): string {
+			$checks += (int) ( 0 === stripos( $sql, 'DESCRIBE' ) );
+
 			return str_contains( $sql, 'post_modified_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
 		};
 
 		$suppressed = $wpdb->suppress_errors( true );
 		add_filter( 'query', $break );
 
-		// Nothing to do with the log: its table is not checked again.
-		$full  = $this->export();
-		$ready = get_option( Export_Log::SCHEMA_OPTION );
-		$since = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
-		$reset = get_option( Export_Log::SCHEMA_OPTION );
+		// Nothing to do with the log: its table is not looked at.
+		$full      = $this->export();
+		$unchecked = $checks;
+		$since     = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
 
 		remove_filter( 'query', $break );
 		$wpdb->suppress_errors( $suppressed );
 
 		$this->assertSame( 500, $full->get_status() );
-		$this->assertSame( '1', $ready );
+		$this->assertSame( 0, $unchecked );
 		$this->assertSame( 500, $since->get_status() );
 		$this->assertSame( 'saai_export_query_failed', $since->get_data()['code'] );
-		$this->assertFalse( $reset );
+		$this->assertSame( 1, $checks );
+		$this->assertSame( '1', get_option( Export_Log::SCHEMA_OPTION ) );
+		$this->assertSame( '2026-01-01 00:00:00', get_option( Export_Log::SINCE_OPTION ) );
+	}
+
+	/**
+	 * The lookup fails because the log's table is gone: the log is stopped,
+	 * so that the next request creates the table and starts the log from
+	 * there. A request without `modified_after` never reads the log, and
+	 * goes on working.
+	 */
+	public function test_a_lookup_in_a_missing_log_table_stops_the_log() {
+		global $wpdb;
+
+		$id = $this->create_post( 'saai_faq', 'One' );
+
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		// Another prefix, which only Export_Log::table_name() reads: core's
+		// own table names were worked out when the prefix was set.
+		$prefix       = $wpdb->prefix;
+		$wpdb->prefix = $prefix . 'absent_';
+		$suppressed   = $wpdb->suppress_errors( true );
+
+		try {
+			$full    = $this->export();
+			$started = get_option( Export_Log::SINCE_OPTION );
+			$since   = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+			$stopped = get_option( Export_Log::SINCE_OPTION );
+			$after   = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+
+			$wpdb->prefix = $prefix;
+		}
+
+		$this->assertSame( array( $id ), wp_list_pluck( $full->get_data()['records'], 'id' ) );
+		$this->assertSame( '2026-01-01 00:00:00', $started );
+		$this->assertSame( 500, $since->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $since->get_data()['code'] );
+		$this->assertFalse( $stopped );
+		// Stopped, the log is not asked: by the modified date alone, as on a
+		// site that never had the table.
+		$this->assertSame( array( $id ), wp_list_pluck( $after->get_data()['records'], 'id' ) );
 	}
 
 	/**
