@@ -685,7 +685,7 @@ final class Export {
 		$records = array();
 
 		foreach ( $posts as $post ) {
-			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID || isset( $records[ $post->ID ] ) ) {
+			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID ) {
 				continue;
 			}
 
