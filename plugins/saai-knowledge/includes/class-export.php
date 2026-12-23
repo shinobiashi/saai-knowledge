@@ -436,11 +436,15 @@ final class Export {
 	 * (JavaScript's Date among them). The export's `updated_at` has no "Z":
 	 * it is older than this route, and nothing is compared with it.
 	 *
+	 * Not mysql_to_rfc3339(): that reads the value in the site's timezone,
+	 * and a time in the hour daylight saving time skips there comes back an
+	 * hour later.
+	 *
 	 * @param string $mysql_gmt UTC "Y-m-d H:i:s".
 	 * @return string
 	 */
 	private static function utc_datetime( string $mysql_gmt ): string {
-		return mysql_to_rfc3339( $mysql_gmt ) . 'Z';
+		return str_replace( ' ', 'T', $mysql_gmt ) . 'Z';
 	}
 
 	/**
@@ -717,8 +721,10 @@ final class Export {
 			'saai_export_query'   => true,
 			'saai_export_cursor'  => $cursor,
 			'saai_export_after'   => $this->modified_after_gmt( $modified_after ),
-			// Whether export_clauses() may read the export log. Without its
-			// table the export works as it did before the log existed.
+			// Whether export_clauses() may read the export log. While the
+			// log isn't running (no table, or stopped until the next request
+			// starts it over) the export works as it did before the log
+			// existed.
 			'saai_export_log'     => $this->log->is_ready(),
 			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
 			'no_found_rows'       => null !== $cursor,

@@ -944,6 +944,27 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The times are UTC as they are stored, whatever the site's timezone.
+	 * Core's mysql_to_rfc3339() reads its argument in the site's timezone,
+	 * where the hour that daylight saving time skips doesn't exist: PHP
+	 * moves such a time an hour on, and the "Z" would then be wrong.
+	 */
+	public function test_times_are_utc_whatever_the_site_timezone() {
+		update_option( 'timezone_string', 'America/New_York' );
+
+		// 02:30 on the day New York's clocks go from 02:00 straight to 03:00.
+		$this->insert_row( 81, '2027-03-14 02:30:00' );
+		update_option( Export_Log::SINCE_OPTION, '2027-03-14 02:30:00' );
+
+		$response = $this->deleted();
+		$data     = $response->get_data();
+
+		$this->assertSame( '2027-03-14T02:30:00Z', $data['deleted'][0]['deleted_at'] );
+		$this->assertSame( '2027-03-14T02:30:00Z', $data['complete_since'] );
+		$this->assertSame( '2027-03-14T02:30:00Z', $response->get_headers()['X-SAAI-Complete-Since'] );
+	}
+
+	/**
 	 * Expired rows go when a row is written, once per instance (once an
 	 * hour in a long-running process): moving many posts to the trash in
 	 * one request must not run one DELETE per post.
@@ -1386,6 +1407,50 @@ class Test_Export_Log extends WP_UnitTestCase {
 		$this->assertTrue( $this->log->is_ready() );
 		$this->assertSame( array(), $this->deleted_ids() );
 		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+	}
+
+	/**
+	 * The start cannot be removed either: the query that looks the option
+	 * up fails, and core's delete_option() takes that for "no such option"
+	 * and reports nothing. An activation still starts the log over, by
+	 * writing the new start over the old one.
+	 */
+	public function test_a_restart_goes_through_when_the_start_cannot_be_removed() {
+		global $wpdb;
+
+		// Trashed before the plugin was deactivated, published again while
+		// it was inactive.
+		$republished = $this->create_post();
+
+		$this->insert_row( $republished, self::gmt( -5 * DAY_IN_SECONDS ) );
+		update_option( Export_Log::SINCE_OPTION, self::gmt( -10 * DAY_IN_SECONDS ) );
+
+		$failed = 0;
+		$break  = static function ( string $sql ) use ( &$failed ): string {
+			if ( str_contains( $sql, 'SELECT autoload' ) && str_contains( $sql, Export_Log::SINCE_OPTION ) ) {
+				++$failed;
+
+				return 'BROKEN';
+			}
+
+			return $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		try {
+			$installed = $this->log->install( true );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertGreaterThan( 0, $failed );
+		$this->assertTrue( $installed );
+		$this->assertTrue( $this->log->is_ready() );
+		$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+		$this->assertSame( array(), $this->deleted_ids() );
 	}
 
 	/**

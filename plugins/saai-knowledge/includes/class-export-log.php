@@ -199,8 +199,8 @@ final class Export_Log {
 	 */
 	public function install( bool $restart = false ): bool {
 		if ( $restart ) {
-			// Before anything below can fail: a restart that doesn't get
-			// through is then finished by the next request's install.
+			// Before the table is touched: a restart that fails there is
+			// then finished by the next request's install.
 			$this->stop();
 		}
 
@@ -215,8 +215,12 @@ final class Export_Log {
 			return false;
 		}
 
-		if ( ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
-			// A table that is new has no history, whatever the option says.
+		// $restart again, although the start should be gone by now: stop()
+		// cannot tell when its own query failed (delete_option() takes that
+		// for "no such option"), and the new start below then overwrites
+		// the old one. A table that is new has no history either, whatever
+		// the option says.
+		if ( $restart || ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
 			$this->stop();
 
 			if ( ! $this->delete_rows() ) {
