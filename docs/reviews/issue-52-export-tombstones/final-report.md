@@ -46,6 +46,8 @@
 | c89e3c1 | fix: take the time a post entered off before other plugins see it |
 | 8219ab9 | docs: record dev-cycle fix of G1-1 and its independent review |
 | b05b643 | fix: write the export's updated_at as the stored UTC time, with a Z |
+| e15ef47 | docs: record the two decisions left open by the dev-cycle final report |
+| 36d67ec | docs: say when a single page of the export reads the log |
 
 ### 計画から変えた点
 
@@ -81,10 +83,11 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 | G2 | b36e76e | Copilot | 1 | 1 | 0 | 未収束 |
 | G3 | 0f27789 | Copilot | 1 | 1 | 0 | 上限（3 回目の依頼でも新規指摘があった） |
 | fix | 13fa021 | —（再依頼なし） | — | 1（G1-1） | 0 | 最終報告の後、ユーザーの判断で修正（d38329f） |
+| 自動 | e15ef47 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A1-1） | 1 | 0 | 「Changes recommended」。設計ドキュメントの 1 文を修正 |
 
 - **Codex が見たのは 9ffa539 まで**。G1 で収束したので、以後は依頼していない。0cdf429（テストと設計の追記）・5d2f07e（G2-1 の修正）・8755194（G3-1 の修正）・d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は Codex のレビューを受けていない
-- **Copilot が見たのは 13fa021 まで**: 5d2f07e は G3 のレビュー 2 本（0f27789）が、8755194 は push への自動レビュー 1 本（e7b59ac、2026-12-23 21:06 UTC）が対象にした。最後の 1 本は新規指摘なし。見出しは「Needs a closer look」で、理由は下の「未確認」の 2 点（マルチサイトでのサイトの削除、永続オブジェクトキャッシュ）。最終報告の push（13fa021）への自動レビューも新規指摘なしで、開いている指摘として G1-1 だけを挙げていた。その G1-1 は d38329f で修正し、未解決のスレッドは無い
-- **d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は、どちらの bot も見ていない**: `fix` では再依頼しない。b05b643 は公開済みの項目の書式を変えるコミットで、独立レビューも受けていない（確認ゲートでそう伝えた）。push への Copilot の自動レビューは、「依頼したユーザーの残りクォータが足りない」として d38329f をレビューできなかった（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6487921597>、2026-12-23 22:33 UTC）
+- **Copilot が依頼に応えて見たのは 0f27789 まで。その後は push への自動レビュー**: 5d2f07e は G3 のレビュー 2 本（0f27789）が、8755194 は push への自動レビュー 1 本（e7b59ac、2026-12-23 21:06 UTC）が対象にした。最後の 1 本は新規指摘なし。見出しは「Needs a closer look」で、理由は下の「未確認」の 2 点（マルチサイトでのサイトの削除、永続オブジェクトキャッシュ）。最終報告の push（13fa021）への自動レビューも新規指摘なしで、開いている指摘として G1-1 だけを挙げていた。その G1-1 は d38329f で修正し、未解決のスレッドは無い
+- **d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は、Codex は見ていない。Copilot は最後の push（e15ef47）への自動レビュー 1 本だけ**: `fix` では再依頼しない。その 1 本は Review effort が Lite で、指摘は A1-1 の 1 件（下の表）。この 3 コミットの変更をどこまで見たかは、レビューからは分からない（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490359576>、2026-12-24 03:22 UTC）。b05b643 は公開済みの項目の書式を変えるコミットで、独立レビューも受けていない（確認ゲートでそう伝えた）。push への Copilot の自動レビューは、「依頼したユーザーの残りクォータが足りない」として d38329f をレビューできなかった（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6487921597>、2026-12-23 22:33 UTC）
 - **G3-1 の場所は推定**: スレッドが無く、レビュー本文の見出し 1 行（「保持期間の契約に反して古い削除 ID を無期限に公開し得る」）から、コードを読んで `Export_Log::removed()` と決めた。レビュー: <https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6486643494>
 
 ### 修正した指摘
@@ -93,6 +96,7 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 | --- | --- | --- | --- | --- | --- |
 | G2-1 | Copilot | Medium（bot は High） | 同じ投稿を 2 つのリクエストが続けて変えると、遅れて走ったフックが古い出入りで新しい行を上書きする。提案の `changed_gmt` の比較は、日時がフックの実行時刻なので効かない。行に書く向きを、書き込む時点で保存されている投稿から決めるようにした | 5d2f07e | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5034682877> |
 | G1-1 | Copilot | Low（bot は High） | カーソルで辿っている途中に公開された予約投稿などが、その回の同期に出ない。G1 では設計どおりとして保留し（0cdf429 でテストと設計に固定）、最終報告の後にユーザーの判断で修正した。カーソルの同期を 2 つの部分にし、更新日時の並びの後に、同期を始めてから対象に入った投稿を続ける | d38329f | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5034216985> |
+| A1-1 | Copilot（自動レビュー） | Low | `docs/DESIGN.md` §7.4 の「`cursor` なしで 1 ページに収まった応答は…履歴も読まない」が実装と合わない、という指摘。主張は 2 つで、(a)「1 ページに収まった最初の応答にも `next_cursor` が付くので、利用側は辿る必要がある」は当たらない（コードは `next_cursor` を作らず、dev サイトの実際の応答も `null`。`modified_after` の有無どちらでも）。(b)「`modified_after` を付けた最初のリクエストは 1 ページでも履歴を読む」は当たっている。動作に問題は無く、文の「履歴も読まない」を、(2) の有無の確認のことだと分かるように直した（ユーザーが「直して解決する」を選択） | 36d67ec | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5041509927> |
 | G3-1 | Copilot | Medium | 期限切れの行は書き込みのときにだけ消すので、公開も撤回も無いサイトでは `/export/deleted` に出続ける。一覧の下限を、`modified_after` と「現在 − 90 日」の遅いほうにした | 8755194 | スレッドなし（上のレビュー本文） |
 
 ### 修正しなかった指摘（PR 上で未解決のまま残してある）
@@ -118,7 +122,7 @@ d38329f は、どちらの bot も見ていない（上の節）。そこで、�
 
 ## 品質ゲート
 
-- CI: green（8219ab9。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909315>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909310>）。b05b643 とこの記録のコミットの CI は、push の後に確かめて PR 本文に書く
+- CI: green（8219ab9。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909315>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909310>）。b05b643 と e15ef47 の CI も green（PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51499031956>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51499032063>）。その後のコミットは文書だけで、CI は push の後に確かめて PR 本文に書く
 - 品質チェック（b05b643。最後にコードを変えたコミット）: PHPUnit 805 件（2873 assertions。履歴テーブルの無い DB からの実行を含む）、PHPCS 0 件、PHPStan No errors、配布 ZIP の Plugin Check はエラー・警告 0
 - 時刻に依る失敗が無いことの確認: エクスポートのテスト 170 件を、d38329f で 12 回、独立レビューへの対応の後に 8 回続けて流し、すべて green
 - ミューテーション: 対策を 1 つずつ外す 57 種をすべて検出（b05b643。G1-1 の修正の 28 種 + それまでの 23 種 + 独立レビューの指摘を名指す 3 種 + `updated_at` の書式の 3 種〔`Z` を外す、サイトのタイムゾーンで読み直してから `Z` を付ける、1.0.5 の書式に戻す〕）。IR-1 は、日時を外す場所を d38329f の位置へ戻すと、キャッシュの確認とフックの確認のどちらでも落ちることを確かめた
