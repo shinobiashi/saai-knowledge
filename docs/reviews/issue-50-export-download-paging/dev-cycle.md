@@ -4,11 +4,11 @@
 - 記録: docs/reviews/issue-50-export-download-paging/
 - タスク: Issue #50（無料版 1.1.0）— RAG エクスポートの管理画面ダウンロードのメモリを頭打ちにする
 - 開始: 2026-12-24
-- PR: 未作成
-- 現在のステップ: 4（push・PR 作成）
+- PR: #130 <https://github.com/shinobiashi/saai-knowledge/pull/130>
+- 現在のステップ: 7（ゲート G2）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- Copilot: 依頼 1 回 / 未収束
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## ログ
 
@@ -23,3 +23,6 @@
 | 2026-12-24 20:05 | 3 | review-loop: R1 は Medium 4 件（うち 3 件はこの差分の退行）→ 20625f0 で修正。R2 で APPROVE（Low 1 件はその場で修正）。backlog 0 件 |
 | 2026-12-24 20:05 | 3 | 最終のコード（20625f0）で再計測: メモリは 500 件・2000 件とも 22.9MB（main は 2000 件で 206.8MB）。実 HTTP の本文は main と一致。配布 ZIP の Plugin Check はエラー・警告 0（f0b00cb の時点） |
 | 2026-12-24 20:15 | 4 | push の前に自分で見つけた退行を修正: 出力バッファをすべて外していたので、main で効いていた `zlib.output_compression` の圧縮が外れ、圧縮なしで送っていた。圧縮だけ残す形にした。実 HTTP（2000 件）で、圧縮あり（230MB → 2.1MB）・入れ子のバッファ・`ob_gzhandler` のどれも、展開した本文は圧縮なしと同じ、ピークは約 32MB。`ob_gzhandler` の圧縮は外れる（DESIGN §7.4 に記載） |
+| 2026-12-24 20:15 | 4 | 初回 push（6ad194d、T=2026-12-24T11:15:21Z）、PR #130 |
+| 2026-12-24 20:22 | 5 | CI green（6ad194d） |
+| 2026-12-24 20:32 | 7 | G1: Codex 0 件（収束）、Copilot 1 件（誤検知で保留。コードの変更なし） |
