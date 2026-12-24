@@ -3189,8 +3189,8 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The handler answers a failure on a later page with an error page. (Its
-	 * success ends the process, so that part isn't tested here.)
+	 * The handler answers a failed query with an error page. (Its success ends
+	 * the process, so that part isn't tested here.)
 	 */
 	public function test_handle_download_answers_a_failed_page_with_a_500() {
 		global $wpdb;
