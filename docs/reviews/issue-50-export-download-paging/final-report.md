@@ -49,7 +49,7 @@ R2 の後、push の前に、`zlib.output_compression` の圧縮が外れる退�
 | --- | --- | --- | --- | --- |
 | G1-1 | Copilot | 誤検知 | 並びを `post_modified_gmt, ID` に固定しているので、重複した行は必ず隣り合い、`[A, B, A]` にならない（実測） | [解決済み（Copilot）](https://github.com/shinobiashi/saai-knowledge/pull/130#discussion_r5045580074) |
 | G2-1 | Copilot | Low | 無料版の `languages/` は配布されず、読み込まれもしない。翻訳は translate.wordpress.org から配られる | [解決済み（Copilot）](https://github.com/shinobiashi/saai-knowledge/pull/130#discussion_r5045786312) |
-| G3-1 | Copilot | 誤検知 | 未読の投稿は必ずカーソルの後ろにあり、更新で付く現在時刻はカーソルの時刻より前にならない（モデルで 30 万回確認）。更新日時が未来の投稿だけが例外 | [未解決](https://github.com/shinobiashi/saai-knowledge/pull/130#discussion_r5045877450) |
+| G3-1 | Copilot | 誤検知 | 未読の投稿は必ずカーソルの後ろにあり、更新で付く現在時刻はカーソルの時刻より前にならない（モデルで 30 万回確認）。更新日時が未来の投稿だけが例外 | [解決済み（Copilot）](https://github.com/shinobiashi/saai-knowledge/pull/130#discussion_r5045877450) |
 
 ## 品質ゲート
 
