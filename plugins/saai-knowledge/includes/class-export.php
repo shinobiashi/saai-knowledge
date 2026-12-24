@@ -1889,9 +1889,15 @@ final class Export {
 
 		// Through an output buffer, the whole file could be in memory again.
 		// Dropped rather than sent: whatever another plugin printed is not
-		// part of the file. PHP's own compression is such a buffer too, so
-		// only the web server's applies.
-		while ( ob_get_level() > 0 && ( ob_get_status()['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+		// part of the file. PHP's own compression (zlib.output_compression)
+		// stays: it passes the output on in small parts.
+		while ( ob_get_level() > 0 ) {
+			$buffer = ob_get_status();
+
+			if ( 'zlib output compression' === $buffer['name'] || ! ( $buffer['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+				break;
+			}
+
 			ob_end_clean();
 		}
 
