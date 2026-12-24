@@ -116,10 +116,13 @@ add_action( 'saai_loaded', function ( $plugin ) {
 | Taxonomies | `saai_category`, `saai_tag` |
 | Post meta | `saai_reading`, `saai_synonyms`, `saai_no_autolink`（有料版定義: `saai_linked_products`, `saai_linked_product_cats`） |
 | REST namespace | `saai-knowledge/v1` |
+| REST ルート（認証なし・GET） | `/search`、`/export`、`/export/deleted`（1.1.0。エクスポートの対象から外れた投稿の一覧）。`/export` と `/export/deleted` の応答の形は `DESIGN.md` §7.4 |
 | ブロック namespace | `saai-knowledge/*`（block.json の属性も公開契約。アドオンはサーバー側から `render_block()` で再利用してよい） |
 | オプション | `saai_knowledge_settings`（配列）。アドオンからは**読み取り専用**: 自分のフィールドは `saai_settings_sections` / `saai_default_settings` で宣言し、保存は無料版の設定画面に任せる。無料版の `default_option_*` フィルターが既定値を補うのはオプション行そのものが無いときだけなので、行はあるが自分のキーが無い場合（アドオン有効化前に保存済みのサイト）は自分の既定値へフォールバックする |
 | Interactivity API store namespace | `saai-knowledge/{feature}`（例: `saai-knowledge/tooltip`） |
 | CSS プレフィックス | `.saai-` |
+
+`{$wpdb->prefix}saai_export_log` テーブルと `saai_export_log_schema` / `saai_export_log_since` オプション（`DESIGN.md` §3.6）は内部の実装で、公開の契約ではない。アドオンは直接読み書きせず、REST の `/export/deleted` を使う。この変更で公開フックは増やしていない（§1）。
 
 ## 7. 有料版が消費するフックの対応表
 

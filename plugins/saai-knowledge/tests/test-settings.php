@@ -568,6 +568,65 @@ class Test_Settings extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The export log's table and its two options go with the rest of the
+	 * data. The table name is written out in uninstall.php, which runs
+	 * without the plugin's classes: this is what ties it to Export_Log.
+	 */
+	public function test_uninstall_drops_the_export_log_when_enabled() {
+		update_option( 'saai_knowledge_settings', array( 'delete_data_on_uninstall' => true ) );
+		update_option( \SAAI\Knowledge\Export_Log::SCHEMA_OPTION, '1' );
+		update_option( \SAAI\Knowledge\Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$drops = $this->drops_during_uninstall();
+
+		$this->assertSame( array( 'DROP TABLE IF EXISTS `' . \SAAI\Knowledge\Export_Log::table_name() . '`' ), $drops );
+		$this->assertFalse( get_option( \SAAI\Knowledge\Export_Log::SCHEMA_OPTION ) );
+		$this->assertFalse( get_option( \SAAI\Knowledge\Export_Log::SINCE_OPTION ) );
+	}
+
+	/**
+	 * With the setting off, the log stays like everything else.
+	 */
+	public function test_uninstall_keeps_the_export_log_when_disabled() {
+		update_option( 'saai_knowledge_settings', array( 'delete_data_on_uninstall' => false ) );
+		update_option( \SAAI\Knowledge\Export_Log::SCHEMA_OPTION, '1' );
+		update_option( \SAAI\Knowledge\Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$this->assertSame( array(), $this->drops_during_uninstall() );
+		$this->assertSame( '1', get_option( \SAAI\Knowledge\Export_Log::SCHEMA_OPTION ) );
+		$this->assertSame( '2026-01-01 00:00:00', get_option( \SAAI\Knowledge\Export_Log::SINCE_OPTION ) );
+	}
+
+	/**
+	 * Runs the uninstall script and returns the DROP statements it issued,
+	 * as written: WP_UnitTestCase rewrites them to DROP TEMPORARY TABLE
+	 * afterwards, so the real table is still there for the next test.
+	 *
+	 * @return string[]
+	 */
+	private function drops_during_uninstall(): array {
+		$drops   = array();
+		$capture = static function ( $sql ) use ( &$drops ) {
+			if ( 0 === stripos( ltrim( (string) $sql ), 'DROP' ) ) {
+				$drops[] = trim( (string) $sql );
+			}
+
+			return $sql;
+		};
+
+		// Before the test case's own callback on this filter (priority 10).
+		add_filter( 'query', $capture, 1 );
+
+		try {
+			$this->run_uninstall();
+		} finally {
+			remove_filter( 'query', $capture, 1 );
+		}
+
+		return $drops;
+	}
+
+	/**
 	 * Requires uninstall.php the way WordPress's own uninstall handler does.
 	 */
 	private function run_uninstall(): void {

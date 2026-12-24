@@ -6,6 +6,7 @@
  */
 
 use SAAI\Knowledge\Export;
+use SAAI\Knowledge\Export_Log;
 
 /**
  * Class Test_Export.
@@ -15,14 +16,14 @@ class Test_Export extends WP_UnitTestCase {
 	/**
 	 * Service under test.
 	 *
-	 * @var Export
+	 * @var Export|null
 	 */
 	private $export;
 
 	/**
 	 * REST server used by the REST-level tests.
 	 *
-	 * @var WP_REST_Server
+	 * @var WP_REST_Server|null
 	 */
 	private $server;
 
@@ -41,9 +42,15 @@ class Test_Export extends WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 
-		$this->export = new Export();
+		global $wpdb, $wp_rest_server;
 
-		global $wp_rest_server;
+		// The log's table outlives the test database, which is rebuilt on
+		// every run: a row left by an interrupted run would make
+		// `modified_after` match another post with the same ID. Not
+		// TRUNCATE, which commits the test's transaction.
+		$wpdb->query( $wpdb->prepare( 'DELETE FROM %i', Export_Log::table_name() ) );
+
+		$this->export = new Export();
 
 		$this->original_wp_rest_server = $wp_rest_server;
 
@@ -54,12 +61,19 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Restores the global REST server replaced in set_up().
+	 * Restores the global REST server replaced in set_up(), and lets go of
+	 * this test's own: PHPUnit keeps every test case object until the run
+	 * ends, and a server with all its routes is about a megabyte (the suite
+	 * ran into the tests site's 256M limit when Issue #52 added tests).
 	 */
 	public function tear_down() {
 		global $wp_rest_server;
 
 		$wp_rest_server = $this->original_wp_rest_server;
+
+		$this->server                  = null;
+		$this->export                  = null;
+		$this->original_wp_rest_server = null;
 
 		parent::tear_down();
 	}
@@ -94,6 +108,10 @@ class Test_Export extends WP_UnitTestCase {
 	 * `$postarr` value that overrides this — so backdating requires writing
 	 * the posts table directly and clearing the post cache afterward.
 	 *
+	 * The post's row in the export log moves with it: the factory published
+	 * the post just now, and `modified_after` also matches a post published
+	 * since then (Issue #52), which a post standing for an old one is not.
+	 *
 	 * @param int    $post_id Post ID.
 	 * @param string $when    A strtotime()-parseable relative time, e.g. '-1 day'.
 	 */
@@ -110,6 +128,8 @@ class Test_Export extends WP_UnitTestCase {
 			),
 			array( 'ID' => $post_id )
 		);
+
+		$wpdb->update( Export_Log::table_name(), array( 'changed_gmt' => $mysql_datetime ), array( 'post_id' => $post_id ) );
 
 		clean_post_cache( $post_id );
 	}
@@ -366,13 +386,27 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Follows next_cursor from the first page to the last.
+	 * Walks the export as a sync that begins after everything done so far —
+	 * see let_a_second_pass().
 	 *
 	 * @param array<string, mixed> $params     Request params, sent with every page.
 	 * @param callable|null        $after_page Called after each page with its 1-based number.
 	 * @return int[] The exported IDs, in order.
 	 */
 	private function walk( array $params = array(), ?callable $after_page = null ): array {
+		$this->let_a_second_pass();
+
+		return $this->follow( $params, $after_page );
+	}
+
+	/**
+	 * Follows next_cursor from the first page to the last.
+	 *
+	 * @param array<string, mixed> $params     Request params, sent with every page.
+	 * @param callable|null        $after_page Called after each page with its 1-based number.
+	 * @return int[] The exported IDs, in order.
+	 */
+	private function follow( array $params = array(), ?callable $after_page = null ): array {
 		$ids   = array();
 		$pages = 0;
 
@@ -391,6 +425,65 @@ class Test_Export extends WP_UnitTestCase {
 		} while ( null !== $data['next_cursor'] );
 
 		return $ids;
+	}
+
+	/**
+	 * Moves what the export log has recorded so far one second into the past.
+	 *
+	 * A test runs within one second, and a sync returns again, at its end,
+	 * whatever entered the export in the second it began in: it can't tell
+	 * those posts from the ones published while it ran
+	 * (test_a_post_published_in_the_second_the_sync_began_comes_again()).
+	 */
+	private function let_a_second_pass(): void {
+		global $wpdb;
+
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET changed_gmt = changed_gmt - INTERVAL 1 SECOND', Export_Log::table_name() ) );
+	}
+
+	/**
+	 * Creates a scheduled post whose last-modified date is in the past: core
+	 * publishes it by changing post_status alone, so it enters the export
+	 * with that date.
+	 *
+	 * @param string $post_type Post type slug.
+	 * @param string $title     Post title.
+	 * @param string $modified  A strtotime()-parseable time for post_modified_gmt.
+	 * @param array  $args      Extra factory args.
+	 * @return int Post ID.
+	 */
+	private function schedule_post( string $post_type, string $title, string $modified = '-10 days', array $args = array() ): int {
+		$id = $this->create_post(
+			$post_type,
+			$title,
+			array_merge(
+				array(
+					'post_status' => 'future',
+					'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+				),
+				$args
+			)
+		);
+
+		$this->set_modified( $id, $modified );
+
+		return $id;
+	}
+
+	/**
+	 * Two published posts, modified three and two hours ago: at one per page,
+	 * a sync that still has a page to read after its first.
+	 *
+	 * @return int[]
+	 */
+	private function create_two_old_posts(): array {
+		$first  = $this->create_post( 'saai_faq', 'First' );
+		$second = $this->create_post( 'saai_faq', 'Second' );
+
+		$this->set_modified( $first, '-3 hours' );
+		$this->set_modified( $second, '-2 hours' );
+
+		return array( $first, $second );
 	}
 
 	/**
@@ -493,13 +586,878 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Core publishes a scheduled post by changing post_status alone:
+	 * post_modified_gmt stays at the time the post was scheduled, before the
+	 * client's previous sync. `modified_after` has to match it all the same
+	 * (Issue #52, backlog Plan-X1).
+	 */
+	public function test_modified_after_includes_a_scheduled_post_published_since() {
+		$scheduled = $this->create_post(
+			'saai_faq',
+			'Scheduled',
+			array(
+				'post_status' => 'future',
+				'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+			)
+		);
+		$unchanged = $this->create_post( 'saai_faq', 'Unchanged' );
+
+		$this->set_modified( $scheduled, '-10 days' );
+		$this->set_modified( $unchanged, '-10 days' );
+
+		$modified_gmt = get_post( $scheduled )->post_modified_gmt;
+
+		wp_publish_post( $scheduled );
+
+		$this->assertSame( 'publish', get_post_status( $scheduled ) );
+		$this->assertSame( $modified_gmt, get_post( $scheduled )->post_modified_gmt );
+
+		$records = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data()['records'];
+
+		$this->assertSame( array( $scheduled ), wp_list_pluck( $records, 'id' ) );
+		// Its own date, not the time it was published.
+		$this->assertSame( str_replace( ' ', 'T', $modified_gmt ) . 'Z', $records[0]['updated_at'] );
+
+		$later = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '+1 hour' ) ) ) )->get_data();
+
+		$this->assertSame( array(), $later['records'] );
+		$this->assertSame( 0, $later['total_items'] );
+	}
+
+	/**
+	 * A post created as published with an earlier date (an import, a REST
+	 * client setting `date`) gets that date as post_modified_gmt too.
+	 */
+	public function test_modified_after_includes_a_new_post_with_an_earlier_date() {
+		$imported = $this->create_post(
+			'saai_kb',
+			'Imported',
+			array(
+				'post_date'     => '2020-01-01 00:00:00',
+				'post_date_gmt' => '2020-01-01 00:00:00',
+			)
+		);
+
+		$this->assertSame( '2020-01-01 00:00:00', get_post( $imported )->post_modified_gmt );
+
+		$data = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data();
+
+		$this->assertSame( array( $imported ), wp_list_pluck( $data['records'], 'id' ) );
+		$this->assertSame( 1, $data['total_items'] );
+		$this->assertSame( '2020-01-01T00:00:00Z', $data['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * The posts matched by "published since" sort by their own, older dates:
+	 * the cursor must walk them and the modified ones once each.
+	 */
+	public function test_cursor_walks_posts_published_since_without_gaps_or_duplicates() {
+		$modified_late  = $this->create_post( 'saai_faq', 'Modified late' );
+		$imported_late  = $this->create_post( 'saai_faq', 'Imported late', array( 'post_date' => '2020-01-02 00:00:00' ) );
+		$modified_early = $this->create_post( 'saai_faq', 'Modified early' );
+		$imported_early = $this->create_post( 'saai_faq', 'Imported early', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$imported_twin  = $this->create_post( 'saai_faq', 'Imported twin', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$unchanged      = $this->create_post( 'saai_faq', 'Unchanged' );
+		$other_type     = $this->create_post( 'saai_kb', 'Imported KB', array( 'post_date' => '2020-01-03 00:00:00' ) );
+
+		$this->set_modified( $modified_late, '-2 hours' );
+		$this->set_modified( $modified_early, '-3 hours' );
+		$this->set_modified( $unchanged, '-10 days' );
+
+		$expected = array( $imported_early, $imported_twin, $imported_late, $modified_early, $modified_late );
+
+		foreach ( array( 1, 2, 3, 50 ) as $per_page ) {
+			$walked = $this->walk(
+				array(
+					'types'          => 'faq',
+					'per_page'       => $per_page,
+					'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ),
+				)
+			);
+
+			$this->assertSame( $expected, $walked, "per_page {$per_page}" );
+		}
+
+		$this->assertContains( $other_type, $this->walk( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) ) );
+	}
+
+	/**
+	 * A scheduled post published while a client walks the export sorts by its
+	 * own, older date, and the cursor may already be past it. The sync returns
+	 * it all the same: what entered the export since the sync began comes
+	 * after the last page of that order (Issue #52, PR #129 G1-1). A full sync
+	 * passes such a post in the same way as one with `modified_after`.
+	 *
+	 * The client still asks from before its previous sync began the next
+	 * time: that covers what enters after a sync's last page.
+	 *
+	 * @dataProvider data_sync_params
+	 *
+	 * @param array<string, string> $params Request params of the sync.
+	 */
+	public function test_a_post_published_behind_the_cursor_arrives_in_the_same_sync( array $params ) {
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
+		$started   = time();
+
+		$walked = $this->walk(
+			array_merge(
+				array(
+					'types'    => 'faq',
+					'per_page' => 1,
+				),
+				$params
+			),
+			static function ( int $page ) use ( $scheduled ): void {
+				if ( 1 === $page ) {
+					wp_publish_post( $scheduled );
+				}
+			}
+		);
+
+		$this->assertSame( array( $first, $second, $scheduled ), $walked );
+
+		$next = $this->walk(
+			array(
+				'types'          => 'faq',
+				'per_page'       => 1,
+				'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', $started - 5 * MINUTE_IN_SECONDS ),
+			)
+		);
+
+		$this->assertSame( array( $scheduled ), $next );
+	}
+
+	/**
+	 * Data provider: an incremental sync and a full one.
+	 *
+	 * @return array<string, array{array<string, string>}>
+	 */
+	public function data_sync_params(): array {
+		return array(
+			'incremental' => array( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) ),
+			'full'        => array( array() ),
+		);
+	}
+
+	/**
+	 * What entered during the sync is walked by a cursor of its own: the posts
+	 * here enter within one second, and the last one while the client is
+	 * already reading them.
+	 */
+	public function test_cursor_walks_what_entered_during_the_sync_one_per_page() {
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$late = array(
+			$this->schedule_post( 'saai_faq', 'A' ),
+			$this->schedule_post( 'saai_faq', 'B' ),
+			$this->schedule_post( 'saai_faq', 'C' ),
+		);
+
+		$publish = static function ( int $page ) use ( $late ): void {
+			if ( 1 === $page ) {
+				wp_publish_post( $late[0] );
+				wp_publish_post( $late[1] );
+			}
+
+			// The third page is the first of the posts that entered.
+			if ( 3 === $page ) {
+				wp_publish_post( $late[2] );
+			}
+		};
+
+		$this->assertSame( array( $first, $second, $late[0], $late[1], $late[2] ), $this->walk( array( 'per_page' => 1 ), $publish ) );
+	}
+
+	/**
+	 * They come in the order they entered, and by ID within a second — not
+	 * by ID alone, which the cursor would not follow.
+	 */
+	public function test_what_entered_during_the_sync_comes_in_the_order_it_entered() {
+		global $wpdb;
+
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$lower_id  = $this->schedule_post( 'saai_faq', 'Entered later' );
+		$higher_id = $this->schedule_post( 'saai_faq', 'Entered first' );
+
+		$publish = static function ( int $page ) use ( $wpdb, $lower_id, $higher_id ): void {
+			if ( 1 === $page ) {
+				wp_publish_post( $higher_id );
+				wp_publish_post( $lower_id );
+
+				$wpdb->update( Export_Log::table_name(), array( 'changed_gmt' => gmdate( 'Y-m-d H:i:s', time() + 10 ) ), array( 'post_id' => $lower_id ) );
+			}
+		};
+
+		$this->assertSame( array( $first, $second, $higher_id, $lower_id ), $this->walk( array( 'per_page' => 1 ), $publish ) );
+	}
+
+	/**
+	 * Only what is in the export, and of the types asked for: not a post that
+	 * left again, one with a password, or one of another type.
+	 *
+	 * Nor a post the log still has as entered while it is not public any
+	 * more — a change that went past the hooks, here written straight to the
+	 * table. The end of a sync is read from the posts, by the conditions of
+	 * the export itself, and not from the log's rows alone.
+	 */
+	public function test_the_end_of_a_sync_has_only_what_is_in_the_export() {
+		global $wpdb;
+
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$trashed   = $this->schedule_post( 'saai_faq', 'Trashed' );
+		$protected = $this->schedule_post( 'saai_faq', 'Protected', '-10 days', array( 'post_password' => 'secret' ) );
+		$other     = $this->schedule_post( 'saai_kb', 'Other type' );
+		$kept      = $this->schedule_post( 'saai_faq', 'Kept' );
+		$unhooked  = array(
+			'post_password' => $this->schedule_post( 'saai_faq', 'Password by SQL' ),
+			'post_status'   => $this->schedule_post( 'saai_faq', 'Draft by SQL' ),
+		);
+
+		$publish = static function ( int $page ) use ( $wpdb, $trashed, $protected, $other, $kept, $unhooked ): void {
+			if ( 1 === $page ) {
+				foreach ( array_merge( array( $trashed, $protected, $other, $kept ), array_values( $unhooked ) ) as $id ) {
+					wp_publish_post( $id );
+				}
+
+				wp_trash_post( $trashed );
+
+				foreach ( $unhooked as $column => $id ) {
+					$wpdb->update( $wpdb->posts, array( $column => 'post_password' === $column ? 'secret' : 'draft' ), array( 'ID' => $id ) );
+					clean_post_cache( $id );
+				}
+			}
+		};
+
+		$walked = $this->walk(
+			array(
+				'types'    => 'faq',
+				'per_page' => 1,
+			),
+			$publish
+		);
+
+		$entered = $wpdb->get_col( $wpdb->prepare( 'SELECT post_id FROM %i WHERE event = %s ORDER BY post_id', Export_Log::table_name(), Export_Log::EVENT_PUBLISHED ) );
+
+		$this->assertSame( 'publish', get_post_status( $protected ) );
+		$this->assertSame( array(), array_diff( array_map( 'strval', $unhooked ), $entered ) );
+		$this->assertSame( array( $first, $second, $kept ), $walked );
+	}
+
+	/**
+	 * Nothing of the types asked for entered: the sync ends with its last
+	 * page, not with an empty one after it.
+	 */
+	public function test_a_sync_ends_with_its_last_page_when_nothing_of_its_types_entered() {
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$other = $this->schedule_post( 'saai_kb', 'Other type' );
+		$pages = 0;
+
+		$walked = $this->walk(
+			array(
+				'types'    => 'faq',
+				'per_page' => 1,
+			),
+			static function ( int $page ) use ( $other, &$pages ): void {
+				$pages = $page;
+
+				if ( 1 === $page ) {
+					wp_publish_post( $other );
+				}
+			}
+		);
+
+		$this->assertSame( array( $first, $second ), $walked );
+		$this->assertSame( 2, $pages );
+	}
+
+	/**
+	 * A post published during the sync with a date ahead of the cursor is
+	 * returned by that order and again at the end: the export can't tell
+	 * whether the cursor had passed it. The client keeps one record per id.
+	 * Leaving out the posts modified since the sync began would be wrong: a
+	 * draft saved during the sync and then published by its schedule keeps
+	 * that date, and can still be behind the cursor.
+	 */
+	public function test_a_post_published_ahead_of_the_cursor_comes_twice() {
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$new = 0;
+
+		$walked = $this->walk(
+			array( 'per_page' => 1 ),
+			function ( int $page ) use ( &$new ): void {
+				if ( 1 === $page ) {
+					$new = $this->create_post( 'saai_faq', 'New' );
+				}
+			}
+		);
+
+		$this->assertSame( array( $first, $second, $new, $new ), $walked );
+	}
+
+	/**
+	 * "Since the sync began" includes the second it began in: a post published
+	 * in that second, after the first page was read, must not be left to the
+	 * next sync. One published just before the first page is then returned
+	 * again.
+	 */
+	public function test_a_post_published_in_the_second_the_sync_began_comes_again() {
+		global $wpdb;
+
+		list( $first, $second ) = $this->create_two_old_posts();
+
+		$just_now = $this->create_post( 'saai_faq', 'Just now' );
+
+		// Until the post's second and the first request's are the same one.
+		do {
+			$now = time();
+
+			$wpdb->update( Export_Log::table_name(), array( 'changed_gmt' => gmdate( 'Y-m-d H:i:s', $now ) ), array( 'post_id' => $just_now ) );
+
+			$data = $this->export( array( 'per_page' => 1 ) )->get_data();
+		} while ( time() !== $now );
+
+		$walked = wp_list_pluck( $data['records'], 'id' );
+
+		while ( null !== $data['next_cursor'] ) {
+			$data = $this->export(
+				array(
+					'per_page' => 1,
+					'cursor'   => $data['next_cursor'],
+				)
+			)->get_data();
+
+			$walked = array_merge( $walked, wp_list_pluck( $data['records'], 'id' ) );
+
+			$this->assertLessThan( 20, count( $walked ), 'The walk does not end.' );
+		}
+
+		$this->assertSame( array( $first, $second, $just_now, $just_now ), $walked );
+	}
+
+	/**
+	 * The time a sync began stays the one of its first response, from page to
+	 * page: a post that entered half an hour into a sync that takes an hour
+	 * is not earlier than the sync because the last page is read now.
+	 */
+	public function test_the_start_of_a_sync_stays_with_it_from_page_to_page() {
+		global $wpdb;
+
+		list( , $second ) = $this->create_two_old_posts();
+
+		$third = $this->create_post( 'saai_faq', 'Third' );
+		$this->set_modified( $third, '-90 minutes' );
+
+		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
+		$cursor    = $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'];
+
+		wp_publish_post( $scheduled );
+
+		// The sync began an hour ago, and the post entered half an hour ago.
+		$cursor = preg_replace( '/\d{14}$/D', gmdate( 'YmdHis', time() - HOUR_IN_SECONDS ), $cursor );
+		$wpdb->update( Export_Log::table_name(), array( 'changed_gmt' => gmdate( 'Y-m-d H:i:s', time() - 30 * MINUTE_IN_SECONDS ) ), array( 'post_id' => $scheduled ) );
+
+		$walked = $this->follow(
+			array(
+				'per_page' => 1,
+				'cursor'   => $cursor,
+			)
+		);
+
+		$this->assertSame( array( $second, $third, $scheduled ), $walked );
+	}
+
+	/**
+	 * While the log is not running, a sync ends with its last page, as it did
+	 * before the log, without reading it. So does a cursor for what entered,
+	 * handed out before the log stopped: the client learns from the removed
+	 * list's complete_since that it has to sync in full.
+	 */
+	public function test_a_sync_ends_with_its_last_page_while_the_log_is_not_running() {
+		list( , $second ) = $this->create_two_old_posts();
+
+		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
+		$cursor    = $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'];
+
+		wp_publish_post( $scheduled );
+
+		$entered = $this->export(
+			array(
+				'per_page' => 1,
+				'cursor'   => $cursor,
+			)
+		)->get_data()['next_cursor'];
+
+		$this->assertIsString( $entered );
+
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() + HOUR_IN_SECONDS ) );
+
+		$reads = 0;
+		$count = static function ( $sql ) use ( &$reads ) {
+			// The table, not the options named after it.
+			$reads += (int) str_contains( (string) $sql, '`' . Export_Log::table_name() . '`' );
+
+			return $sql;
+		};
+
+		add_filter( 'query', $count );
+		$last = $this->export(
+			array(
+				'per_page' => 1,
+				'cursor'   => $cursor,
+			)
+		);
+		$end  = $this->export(
+			array(
+				'per_page' => 1,
+				'cursor'   => $entered,
+			)
+		);
+		remove_filter( 'query', $count );
+
+		$this->assertSame( array( $second ), wp_list_pluck( $last->get_data()['records'], 'id' ) );
+		$this->assertNull( $last->get_data()['next_cursor'] );
+		$this->assertSame( 200, $end->get_status() );
+		$this->assertSame( array(), $end->get_data()['records'] );
+		$this->assertNull( $end->get_data()['next_cursor'] );
+		$this->assertSame( 0, $reads );
+	}
+
+	/**
+	 * Not knowing whether anything entered must be an error: ending the sync
+	 * there would leave it out without a word. The same for the read of what
+	 * entered. Both have the log's table looked at, as any failed read of the
+	 * log does: here it is there, so the log stays as it is. A single page —
+	 * one read, with nothing to look for after it — does not ask the log at
+	 * all.
+	 */
+	public function test_failing_to_read_what_entered_is_an_error_not_the_end_of_the_sync() {
+		global $wpdb;
+
+		list( , $second ) = $this->create_two_old_posts();
+
+		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
+		$cursor    = $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'];
+
+		wp_publish_post( $scheduled );
+
+		$last_page = array(
+			'per_page' => 1,
+			'cursor'   => $cursor,
+		);
+
+		$break_lookup = static function ( string $sql ): string {
+			return 0 === strpos( ltrim( $sql ), 'SELECT post_id FROM' ) ? 'SELECT broken FROM' : $sql;
+		};
+		$break_read   = static function ( string $sql ): string {
+			return str_contains( $sql, 'changed_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
+		};
+		$checks       = 0;
+		$count_checks = static function ( string $sql ) use ( &$checks ): string {
+			$checks += (int) ( 0 === stripos( $sql, 'DESCRIBE' ) );
+
+			return $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $count_checks );
+
+		add_filter( 'query', $break_lookup );
+		$single = $this->export();
+		$failed = $this->export( $last_page );
+		remove_filter( 'query', $break_lookup );
+
+		$checks_after_lookup = $checks;
+
+		$retried = $this->export( $last_page )->get_data();
+		$entered = array(
+			'per_page' => 1,
+			'cursor'   => $retried['next_cursor'],
+		);
+
+		$checks_after_retry = $checks;
+
+		add_filter( 'query', $break_read );
+		$failed_read = $this->export( $entered );
+		remove_filter( 'query', $break_read );
+
+		remove_filter( 'query', $count_checks );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->assertSame( 200, $single->get_status() );
+		$this->assertNull( $single->get_data()['next_cursor'] );
+		$this->assertSame( array( 1, 1, 2 ), array( $checks_after_lookup, $checks_after_retry, $checks ) );
+
+		foreach ( array( $failed, $failed_read ) as $response ) {
+			$this->assertSame( 500, $response->get_status() );
+			$this->assertSame( 'saai_export_query_failed', $response->get_data()['code'] );
+		}
+
+		// The same request again goes on from where the sync was.
+		$this->assertSame( array( $second ), wp_list_pluck( $retried['records'], 'id' ) );
+		$this->assertSame( array( $scheduled ), wp_list_pluck( $this->export( $entered )->get_data()['records'], 'id' ) );
+		$this->assertSame( '1', get_option( Export_Log::SCHEMA_OPTION ) );
+	}
+
+	/**
+	 * A page of what entered whose rows came without the time they entered —
+	 * another plugin rewrote the finished SQL — has no position to go on
+	 * from. That is an error too, not the end of the sync.
+	 */
+	public function test_what_entered_without_its_position_is_an_error() {
+		global $wpdb;
+
+		$this->create_two_old_posts();
+
+		$late   = array(
+			$this->schedule_post( 'saai_faq', 'A' ),
+			$this->schedule_post( 'saai_faq', 'B' ),
+		);
+		$cursor = $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'];
+
+		array_map( 'wp_publish_post', $late );
+
+		$entered = array(
+			'per_page' => 1,
+			'cursor'   => $this->export(
+				array(
+					'per_page' => 1,
+					'cursor'   => $cursor,
+				)
+			)->get_data()['next_cursor'],
+		);
+
+		$rewritten = 0;
+		$rewrite   = static function ( string $sql ) use ( &$rewritten ): string {
+			return str_replace( ', saai_export_entered.changed_gmt AS saai_export_entered_gmt', '', $sql, $rewritten );
+		};
+
+		add_filter( 'query', $rewrite );
+		$response = $this->export( $entered );
+		remove_filter( 'query', $rewrite );
+
+		$this->assertSame( 1, $rewritten );
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $response->get_data()['code'] );
+		$this->assertSame( array( $late[0] ), wp_list_pluck( $this->export( $entered )->get_data()['records'], 'id' ) );
+	}
+
+	/**
+	 * The time a post entered is read with the post, for the cursor. It must
+	 * not stay on the post: not for another plugin's posts_results or
+	 * the_posts callback, and not for a saai_export_record callback.
+	 *
+	 * Nor may it reach the object cache. The export itself caches nothing
+	 * here, so the callback below stands in for a plugin that caches the
+	 * posts it is given: without one, the cache has no way to get the field
+	 * and the assertion on it could not fail.
+	 */
+	public function test_the_end_of_a_sync_leaves_the_posts_as_they_are() {
+		$this->create_two_old_posts();
+
+		$scheduled = $this->schedule_post( 'saai_faq', 'Scheduled' );
+		$seen      = array();
+		$filter    = static function ( $record, $post ) use ( &$seen ) {
+			$seen['saai_export_record'][ $post->ID ] = array_keys( get_object_vars( $post ) );
+
+			return $record;
+		};
+		$watch     = static function ( $posts ) use ( &$seen ) {
+			foreach ( (array) $posts as $post ) {
+				$seen[ current_filter() ][ $post->ID ] = array_keys( get_object_vars( $post ) );
+			}
+
+			$cached = (array) $posts;
+
+			update_post_cache( $cached );
+
+			return $posts;
+		};
+
+		add_filter( 'saai_export_record', $filter, 10, 2 );
+		add_filter( 'posts_results', $watch );
+		add_filter( 'the_posts', $watch );
+		$this->walk(
+			array( 'per_page' => 1 ),
+			static function ( int $page ) use ( $scheduled, &$seen ): void {
+				if ( 1 === $page ) {
+					wp_publish_post( $scheduled );
+				}
+
+				// Only the last read of the post counts: the one at the end.
+				// Out of the cache first, where publishing it left a copy
+				// that the export's own would not replace.
+				if ( 2 === $page ) {
+					$seen = array();
+
+					clean_post_cache( $scheduled );
+				}
+			}
+		);
+		remove_filter( 'saai_export_record', $filter, 10 );
+		remove_filter( 'posts_results', $watch );
+		remove_filter( 'the_posts', $watch );
+
+		$expected = array_keys( get_object_vars( new WP_Post( (object) array( 'filter' => 'raw' ) ) ) );
+		$cached   = wp_cache_get( $scheduled, 'posts' );
+		$hooks    = array_keys( $seen );
+
+		sort( $hooks );
+
+		$this->assertIsObject( $cached );
+		$this->assertSame( array(), array_diff( array_keys( get_object_vars( $cached ) ), $expected ) );
+		$this->assertSame( array( 'posts_results', 'saai_export_record', 'the_posts' ), $hooks );
+
+		foreach ( $seen as $hook => $posts ) {
+			$this->assertSame( array( $scheduled ), array_keys( $posts ), $hook );
+			$this->assertSame( array(), array_diff( $posts[ $scheduled ], $expected ), $hook );
+		}
+	}
+
+	/**
+	 * Other plugins changing the query must not make the end of a sync lose
+	 * or repeat posts either.
+	 *
+	 * @dataProvider data_query_changes
+	 *
+	 * @param string   $hook     Hook the other plugin uses.
+	 * @param callable $callback Its callback.
+	 * @param int      $priority Its priority.
+	 * @param int      $per_page Page size of the sync.
+	 */
+	public function test_the_end_of_a_sync_survives_other_plugins_changing_the_query( string $hook, callable $callback, int $priority, int $per_page ) {
+		global $wpdb;
+
+		$old  = array();
+		$late = array();
+
+		foreach ( array( '-5 days', '-4 days', '-3 days' ) as $when ) {
+			$id = $this->create_post( 'saai_faq', $when );
+			$this->set_modified( $id, $when );
+			$old[] = $id;
+		}
+
+		// Their dates and menu_order both run against their IDs.
+		foreach ( array( '-11 days', '-12 days', '-13 days', '-14 days' ) as $i => $when ) {
+			$id = $this->schedule_post( 'saai_faq', $when, $when );
+			$wpdb->update( $wpdb->posts, array( 'menu_order' => 9 - $i ), array( 'ID' => $id ) );
+			clean_post_cache( $id );
+			$late[] = $id;
+		}
+
+		$publish = static function ( int $page ) use ( $late, $hook, $callback, $priority ): void {
+			if ( 1 === $page ) {
+				// The other plugin's change is for the export's query.
+				remove_filter( $hook, $callback, $priority );
+				array_map( 'wp_publish_post', $late );
+				add_filter( $hook, $callback, $priority );
+			}
+		};
+
+		add_filter( $hook, $callback, $priority );
+		$walked = $this->walk( array( 'per_page' => $per_page ), $publish );
+		remove_filter( $hook, $callback, $priority );
+
+		$this->assertSame( array_merge( $old, $late ), $walked );
+	}
+
+	/**
+	 * A post that left the export and came back with an unchanged
+	 * post_modified_gmt is matched too: the client deleted it when it was
+	 * listed as removed.
+	 */
+	public function test_modified_after_includes_a_post_that_returned_to_the_export() {
+		$id = $this->create_post( 'saai_glossary', 'Term' );
+
+		wp_trash_post( $id );
+		wp_untrash_post( $id );
+		$this->set_modified( $id, '-10 days' );
+		wp_publish_post( $id );
+
+		$this->assertSame( array( $id ), wp_list_pluck( $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) ) )->get_data()['records'], 'id' ) );
+	}
+
+	/**
+	 * On a site where the log's table could not be created, the export works
+	 * as it did before the log: by post_modified_gmt alone, without an error.
+	 * A single page without `modified_after` never reads the log.
+	 */
+	public function test_modified_after_works_without_the_export_log() {
+		$imported = $this->create_post( 'saai_kb', 'Imported', array( 'post_date' => '2020-01-01 00:00:00' ) );
+		$modified = $this->create_post( 'saai_kb', 'Modified' );
+
+		$this->set_modified( $modified, '-1 hour' );
+
+		$params = array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '-1 day' ) ) );
+		$reads  = 0;
+		$count  = static function ( $sql ) use ( &$reads ) {
+			// The table, not the options named after it.
+			$reads += (int) str_contains( (string) $sql, '`' . Export_Log::table_name() . '`' );
+
+			return $sql;
+		};
+
+		add_filter( 'query', $count );
+
+		$with_log      = $this->export( $params );
+		$with_log_read = $reads;
+		$full          = $this->export();
+		$full_read     = $reads - $with_log_read;
+
+		update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() + HOUR_IN_SECONDS ) );
+
+		$without_log      = $this->export( $params );
+		$without_log_read = $reads - $with_log_read - $full_read;
+
+		remove_filter( 'query', $count );
+
+		$this->assertSame( array( $imported, $modified ), wp_list_pluck( $with_log->get_data()['records'], 'id' ) );
+		$this->assertSame( 1, $with_log_read );
+		$this->assertSame( array( $imported, $modified ), wp_list_pluck( $full->get_data()['records'], 'id' ) );
+		$this->assertSame( 0, $full_read );
+		$this->assertSame( 200, $without_log->get_status() );
+		$this->assertSame( array( $modified ), wp_list_pluck( $without_log->get_data()['records'], 'id' ) );
+		$this->assertSame( 0, $without_log_read );
+	}
+
+	/**
+	 * A failing lookup in the log is an error like any other failed query,
+	 * and has the log's table looked at: on a site moved without it, the
+	 * options still say the log is running. Here the table is there, so the
+	 * log stays as it is.
+	 */
+	public function test_failed_log_lookup_is_an_error_and_has_the_table_checked() {
+		global $wpdb;
+
+		$this->create_post( 'saai_faq', 'One' );
+
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$checks = 0;
+		$break  = static function ( string $sql ) use ( &$checks ): string {
+			$checks += (int) ( 0 === stripos( $sql, 'DESCRIBE' ) );
+
+			return str_contains( $sql, 'post_modified_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		// Nothing to do with the log: its table is not looked at.
+		$full      = $this->export();
+		$unchecked = $checks;
+		$since     = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->assertSame( 500, $full->get_status() );
+		$this->assertSame( 0, $unchecked );
+		$this->assertSame( 500, $since->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $since->get_data()['code'] );
+		$this->assertSame( 1, $checks );
+		$this->assertSame( '1', get_option( Export_Log::SCHEMA_OPTION ) );
+		$this->assertSame( '2026-01-01 00:00:00', get_option( Export_Log::SINCE_OPTION ) );
+	}
+
+	/**
+	 * The lookup fails because the log's table is gone: the log is stopped,
+	 * so that the next request creates the table and starts the log from
+	 * there. A single page without `modified_after` never reads the log, and
+	 * goes on working.
+	 */
+	public function test_a_lookup_in_a_missing_log_table_stops_the_log() {
+		global $wpdb;
+
+		$id = $this->create_post( 'saai_faq', 'One' );
+
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		// Another prefix, which only Export_Log::table_name() reads: core's
+		// own table names were worked out when the prefix was set.
+		$prefix       = $wpdb->prefix;
+		$wpdb->prefix = $prefix . 'absent_';
+		$suppressed   = $wpdb->suppress_errors( true );
+
+		try {
+			$full    = $this->export();
+			$started = get_option( Export_Log::SINCE_OPTION );
+			$since   = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+			$stopped = get_option( Export_Log::SINCE_OPTION );
+			$after   = $this->export( array( 'modified_after' => '2020-01-01T00:00:00Z' ) );
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+
+			$wpdb->prefix = $prefix;
+		}
+
+		$this->assertSame( array( $id ), wp_list_pluck( $full->get_data()['records'], 'id' ) );
+		$this->assertSame( '2026-01-01 00:00:00', $started );
+		$this->assertSame( 500, $since->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $since->get_data()['code'] );
+		$this->assertFalse( $stopped );
+		// Stopped, the log is not asked: by the modified date alone, as on a
+		// site that never had the table.
+		$this->assertSame( array( $id ), wp_list_pluck( $after->get_data()['records'], 'id' ) );
+	}
+
+	/**
+	 * The same at the end of a sync by cursor, which asks the log whether
+	 * anything entered, with `modified_after` or without: one error, the log
+	 * is stopped, and the same request then ends the sync as on a site that
+	 * never had the table.
+	 */
+	public function test_the_end_of_a_sync_in_a_missing_log_table_stops_the_log() {
+		global $wpdb;
+
+		list( , $second ) = $this->create_two_old_posts();
+
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$prefix       = $wpdb->prefix;
+		$wpdb->prefix = $prefix . 'absent_';
+		$suppressed   = $wpdb->suppress_errors( true );
+
+		try {
+			$last_page = array(
+				'per_page' => 1,
+				'cursor'   => $this->export( array( 'per_page' => 1 ) )->get_data()['next_cursor'],
+			);
+			$started   = get_option( Export_Log::SINCE_OPTION );
+			$failed    = $this->export( $last_page );
+			$stopped   = get_option( Export_Log::SINCE_OPTION );
+			$after     = $this->export( $last_page );
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+
+			$wpdb->prefix = $prefix;
+		}
+
+		$this->assertSame( '2026-01-01 00:00:00', $started );
+		$this->assertSame( 500, $failed->get_status() );
+		$this->assertSame( 'saai_export_query_failed', $failed->get_data()['code'] );
+		$this->assertFalse( $stopped );
+		$this->assertSame( array( $second ), wp_list_pluck( $after->get_data()['records'], 'id' ) );
+		$this->assertNull( $after->get_data()['next_cursor'] );
+	}
+
+	/**
 	 * The first response keeps its totals; a cursor response has none,
 	 * because they would mean "remaining", and ignores `page`.
 	 */
 	public function test_cursor_response_omits_page_and_totals() {
-		$this->create_post( 'saai_faq', 'One' );
+		$one    = $this->create_post( 'saai_faq', 'One' );
 		$second = $this->create_post( 'saai_faq', 'Two' );
-		$this->set_modified( $second, '+1 minute' );
+
+		// Both from before the sync: one published in the second it begins
+		// in would come again at the end, with a cursor for that.
+		$this->set_modified( $one, '-2 minutes' );
+		$this->set_modified( $second, '-1 minute' );
 
 		$first = $this->export( array( 'per_page' => 1 ) );
 		$data  = $first->get_data();
@@ -559,16 +1517,52 @@ class Test_Export extends WP_UnitTestCase {
 	 */
 	public function data_invalid_cursors(): array {
 		return array(
-			'not a cursor'      => array( 'abc' ),
-			'no id'             => array( '20260101000000-' ),
-			'zero id'           => array( '20260101000000-0' ),
-			'overflowing id'    => array( '20260101000000-9999999999999999999' ),
-			'impossible day'    => array( '20260230000000-1' ),
-			'impossible hour'   => array( '20260101240000-1' ),
-			'zero month only'   => array( '20260001000000-1' ),
-			'trailing newline'  => array( "20260101000000-1\n" ),
-			'sql after a match' => array( '20260101000000-1 OR 1=1' ),
-			'array'             => array( array( '20260101000000-1' ) ),
+			'not a cursor'              => array( 'abc' ),
+			'no id'                     => array( '20260101000000--20260101000000' ),
+			'zero id'                   => array( '20260101000000-0-20260101000000' ),
+			'overflowing id'            => array( '20260101000000-9999999999999999999-20260101000000' ),
+			'impossible day'            => array( '20260230000000-1-20260101000000' ),
+			'impossible hour'           => array( '20260101240000-1-20260101000000' ),
+			'zero month only'           => array( '20260001000000-1-20260101000000' ),
+			// The removed list's cursor, which says nothing of when the sync began.
+			'no start'                  => array( '20260101000000-1' ),
+			'impossible start'          => array( '20260101000000-1-20260230000000' ),
+			'zero start'                => array( '20260101000000-1-00000000000000' ),
+			'entered: no id'            => array( 'p20260101000000-' ),
+			'entered: impossible day'   => array( 'p20260230000000-1' ),
+			'entered: zero date'        => array( 'p00000000000000-1' ),
+			'entered: overflowing id'   => array( 'p20260101000000-9999999999999999999' ),
+			'entered: with a start'     => array( 'p20260101000000-1-20260101000000' ),
+			'trailing newline'          => array( "20260101000000-1-20260101000000\n" ),
+			'entered: trailing newline' => array( "p20260101000000-1\n" ),
+			'sql after a match'         => array( '20260101000000-1-20260101000000 OR 1=1' ),
+			'array'                     => array( array( '20260101000000-1-20260101000000' ) ),
+		);
+	}
+
+	/**
+	 * The forms the export hands out are accepted — with the zero date a
+	 * post_modified_gmt can hold, and the ID 0 that what entered starts from.
+	 *
+	 * @dataProvider data_well_formed_cursors
+	 *
+	 * @param string $cursor Cursor.
+	 */
+	public function test_well_formed_cursor_is_accepted( string $cursor ) {
+		$this->assertSame( 200, $this->export( array( 'cursor' => $cursor ) )->get_status() );
+	}
+
+	/**
+	 * Data provider for test_well_formed_cursor_is_accepted().
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public function data_well_formed_cursors(): array {
+		return array(
+			'a position'             => array( '20260101000000-1-20260101000000' ),
+			'the zero modified date' => array( '00000000000000-1-20260101000000' ),
+			'entered: the start'     => array( 'p20260101000000-0' ),
+			'entered: a position'    => array( 'p20260101000000-1' ),
 		);
 	}
 
@@ -885,7 +1879,7 @@ class Test_Export extends WP_UnitTestCase {
 			)
 		);
 
-		$this->assertMatchesRegularExpression( '/^\d{14}-\d+$/', $response->get_headers()['X-SAAI-Next-Cursor'] );
+		$this->assertMatchesRegularExpression( '/^\d{14}-\d+-\d{14}$/', $response->get_headers()['X-SAAI-Next-Cursor'] );
 
 		$route = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
 		$other = new WP_REST_Request( 'GET', '/wp/v2/posts' );
@@ -968,7 +1962,101 @@ class Test_Export extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Refund policy body.', $record['content_plain'] );
 		$this->assertStringNotContainsString( '#', $record['content_plain'] );
 		$this->assertSame( get_permalink( $post_id ), $record['url'] );
-		$this->assertNotFalse( strtotime( $record['updated_at'] ) );
+		$this->assertSame( str_replace( ' ', 'T', get_post( $post_id )->post_modified_gmt ) . 'Z', $record['updated_at'] );
+	}
+
+	/**
+	 * `updated_at` is UTC and says so: ISO 8601 with the "Z", as the dates
+	 * of the removed list are. Without it, many parsers (JavaScript's Date
+	 * among them) read the value as local time.
+	 */
+	public function test_updated_at_is_utc_with_a_z() {
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$this->assertSame( '2026-06-01T03:04:05Z', $this->export()->get_data()['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * It is the stored UTC value, whatever the site's timezone. Core's
+	 * mysql_to_rfc3339() reads its argument in the site's timezone, where
+	 * the hour that daylight saving time skips doesn't exist: PHP moves such
+	 * a time an hour on (1.0 to 1.0.5 did, backlog R2-X1 of issue-52).
+	 */
+	public function test_updated_at_is_the_stored_utc_time_whatever_the_site_timezone() {
+		update_option( 'timezone_string', 'America/New_York' );
+
+		// 02:30 on the day New York's clocks go from 02:00 straight to 03:00:
+		// the second Sunday of March.
+		$day = gmdate( 'Y-m-d', strtotime( 'second sunday of march 2026 UTC' ) );
+
+		$this->assertSame( '03:30', ( new DateTimeImmutable( "{$day} 02:30:00", new DateTimeZone( 'America/New_York' ) ) )->format( 'H:i' ), 'New York should skip this time.' );
+
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, "{$day}T02:30:00Z" );
+
+		$this->assertSame( "{$day}T02:30:00Z", $this->export()->get_data()['records'][0]['updated_at'] );
+
+		// The same on a site ahead of UTC, where the value was never moved
+		// but would be if it were read as local time and converted.
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$this->assertSame( "{$day}T02:30:00Z", $this->export()->get_data()['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * The value a client received can be passed back as `modified_after`
+	 * and means the same instant: the post itself is included (the bound is
+	 * inclusive), and one second later it is not.
+	 */
+	public function test_updated_at_passed_back_as_modified_after_is_the_same_instant() {
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$updated_at = $this->export()->get_data()['records'][0]['updated_at'];
+
+		$this->assertSame( array( $post_id ), wp_list_pluck( $this->export( array( 'modified_after' => $updated_at ) )->get_data()['records'], 'id' ) );
+		$this->assertSame( array(), $this->export( array( 'modified_after' => '2026-06-01T03:04:06Z' ) )->get_data()['records'] );
+	}
+
+	/**
+	 * The admin download writes the same records, so its `updated_at` column
+	 * is the same value: the CSV cell is not rewritten on the way.
+	 */
+	public function test_the_csv_download_has_the_same_updated_at() {
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$records = $this->export()->get_data()['records'];
+		$method  = new ReflectionMethod( $this->export, 'stream_csv' );
+		$method->setAccessible( true );
+
+		ob_start();
+		$method->invoke( $this->export, $records );
+		$csv = (string) ob_get_clean();
+
+		// The body has line breaks inside a quoted cell: parsed as CSV, not
+		// split into lines.
+		$stream = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream for CSV-parsing this test's captured output, not the filesystem.
+
+		fwrite( $stream, substr( $csv, 3 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- writing to the in-memory stream above; strips the leading UTF-8 BOM.
+		rewind( $stream );
+
+		$header = fgetcsv( $stream, 0, ',', '"', '' );
+		$row    = fgetcsv( $stream, 0, ',', '"', '' );
+
+		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the in-memory stream opened above, not a filesystem handle.
+
+		$this->assertIsArray( $header );
+		$this->assertIsArray( $row );
+		$this->assertContains( 'updated_at', $header );
+		$this->assertSame( '2026-06-01T03:04:05Z', $row[ array_search( 'updated_at', $header, true ) ] );
 	}
 
 	/**
@@ -1550,7 +2638,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array( 'Billing', array( 'nested', 'array' ) ),
 				'tags'             => 'not-an-array',
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
@@ -1651,7 +2739,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array( '@mention' ),
 				'tags'             => array( 'safe-tag' ),
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
@@ -1718,7 +2806,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array(),
 				'tags'             => array(),
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
