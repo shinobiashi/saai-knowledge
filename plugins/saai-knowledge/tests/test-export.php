@@ -2786,6 +2786,25 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * An object that converts to a string, a URL object say, is that string
+	 * in the CSV.
+	 */
+	public function test_stream_csv_writes_a_stringable_value() {
+		$url = new class() {
+			/**
+			 * The URL.
+			 */
+			public function __toString(): string {
+				return 'http://example.test/faq/x/';
+			}
+		};
+
+		$rows = $this->parse_csv( $this->csv_of( array( array( 'url' => $url ) ) ) );
+
+		$this->assertSame( 'http://example.test/faq/x/', $rows[0]['url'] );
+	}
+
+	/**
 	 * A field a saai_export_record callback adds beyond the base columns
 	 * (the paid add-on's product ID/category metadata, per
 	 * docs/DESIGN-HOOKS-API.md section 3.4) must appear as its own CSV
@@ -3085,6 +3104,135 @@ class Test_Export extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A callback that updates the post it is given, a view counter say,
+	 * moves every post to the end of the order as it is read. A post already
+	 * written must not be built again: it would move again, and the download
+	 * would not end.
+	 */
+	public function test_download_builds_each_post_once_when_building_updates_it() {
+		$ids    = $this->create_posts( 5 );
+		$built  = array();
+		$update = function ( array $record, WP_Post $post ) use ( &$built ): array {
+			$built[] = $post->ID;
+
+			// Ends the test when the download doesn't end.
+			if ( count( $built ) > 20 ) {
+				throw new RuntimeException( 'The download does not end.' );
+			}
+
+			$this->set_modified( $post->ID, '+' . count( $built ) . ' minutes' );
+
+			return $record;
+		};
+
+		add_filter( 'saai_export_record', $update, 10, 2 );
+
+		try {
+			$file = $this->download( 'jsonl', 2 );
+		} finally {
+			remove_filter( 'saai_export_record', $update, 10 );
+		}
+
+		$this->assertSame( $ids, $this->jsonl_ids( $file ) );
+		$this->assertSame( $ids, $built );
+	}
+
+	/**
+	 * Other plugins turn off or change the number of posts found. That must
+	 * not decide whether there is another page: the file, or a client's
+	 * sync, would end early and look whole.
+	 *
+	 * @dataProvider data_unusable_totals
+	 *
+	 * @param string   $hook     Hook the other plugin uses.
+	 * @param callable $callback Its callback.
+	 * @param int      $expected The total then reported.
+	 */
+	public function test_pages_do_not_depend_on_the_number_of_posts_found( string $hook, callable $callback, int $expected ) {
+		$ids = $this->create_posts( 5 );
+
+		add_filter( $hook, $callback );
+		$file    = $this->download( 'jsonl', 2, 5000, $total );
+		$request = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
+		$request->set_param( 'per_page', 2 );
+		$first = rest_do_request( $request )->get_data();
+		remove_filter( $hook, $callback );
+
+		$this->assertSame( $ids, $this->jsonl_ids( $file ) );
+		$this->assertSame( $expected, $total );
+		$this->assertSame( array_slice( $ids, 0, 2 ), array_column( $first['records'], 'id' ) );
+		$this->assertIsString( $first['next_cursor'] );
+	}
+
+	/**
+	 * Data provider: what other plugins do to the number of posts found.
+	 *
+	 * @return array<string, array{string, callable, int}>
+	 */
+	public function data_unusable_totals(): array {
+		return array(
+			'not counted' => array(
+				'pre_get_posts',
+				static function ( WP_Query $query ): void {
+					$query->set( 'no_found_rows', true );
+				},
+				5,
+			),
+			'too low'     => array(
+				'found_posts',
+				static function (): int {
+					return 1;
+				},
+				1,
+			),
+		);
+	}
+
+	/**
+	 * The handler answers a failure on a later page with an error page. (Its
+	 * success ends the process, so that part isn't tested here.)
+	 */
+	public function test_handle_download_answers_a_failed_page_with_a_500() {
+		global $wpdb;
+
+		$this->create_posts( 1 );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$_REQUEST['_wpnonce'] = wp_create_nonce( 'saai_export_download_nonce' );
+		$_GET['format']       = 'csv';
+
+		$response = null;
+		$handler  = static function () use ( &$response ): callable {
+			return static function ( $message, $title, $args ) use ( &$response ): void {
+				$response = $args['response'] ?? null;
+
+				throw new WPDieException( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- read by the assertions below, not output.
+			};
+		};
+		$break    = static function ( string $sql ): string {
+			return str_contains( $sql, 'post_modified_gmt ASC' ) ? 'SELECT broken FROM' : $sql;
+		};
+
+		$message    = '';
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'wp_die_handler', $handler, PHP_INT_MAX );
+		add_filter( 'query', $break );
+
+		try {
+			$this->export->handle_download();
+		} catch ( WPDieException $e ) {
+			$message = $e->getMessage();
+		} finally {
+			remove_filter( 'query', $break );
+			remove_filter( 'wp_die_handler', $handler, PHP_INT_MAX );
+			$wpdb->suppress_errors( $suppressed );
+			unset( $_REQUEST['_wpnonce'], $_GET['format'] );
+		}
+
+		$this->assertStringContainsString( 'could not be read from the database', $message );
+		$this->assertSame( 500, $response );
+	}
+
+	/**
 	 * Posts modified in the same second (a bulk import) can be on different
 	 * pages.
 	 */
@@ -3112,10 +3260,13 @@ class Test_Export extends WP_UnitTestCase {
 		};
 
 		add_filter( 'saai_export_record', $replace );
-		$file = $this->download( 'jsonl', 2 );
+		$file    = $this->download( 'jsonl', 2 );
+		$limited = $this->download( 'jsonl', 2, 2 );
 		remove_filter( 'saai_export_record', $replace );
 
 		$this->assertSame( array( 'same', 'same', 'same' ), $this->jsonl_ids( $file ) );
+		// Nor does the limit count them as one.
+		$this->assertSame( array( 'same', 'same' ), $this->jsonl_ids( $limited ) );
 	}
 
 	/**
@@ -3339,7 +3490,7 @@ class Test_Export extends WP_UnitTestCase {
 		remove_filter( 'saai_export_record', $watch );
 
 		// The page's own two, and the row after it that tells there is more.
-		$this->assertSame( array_combine( $ids, array( 2, 2, 3, 3, 2, 2 ) ), $cached );
+		$this->assertSame( array_combine( $ids, array( 3, 3, 3, 3, 2, 2 ) ), $cached );
 		$this->assertFalse( wp_cache_get( $ids[5], 'posts' ) );
 
 		$memo = new ReflectionProperty( \SAAI\Knowledge\Heading_Anchors::class, 'memo' );

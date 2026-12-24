@@ -833,10 +833,12 @@ final class Export {
 	 * @param string   $format         'json'/'jsonl' (REST) or 'csv' (admin download) — passed through to the saai_export_record filter.
 	 * @param array    $cursor         Position to continue after, see parse_export_cursor(), or null to page by number.
 	 * @param string   $started        UTC "Y-m-d H:i:s" a sync beginning with this page began at, for its next_cursor, or '' when the caller follows no cursor (the admin download): next_cursor is then null.
+	 * @param array    $skip           Posts to build no record for, as keys (the admin download: those already written).
 	 * @phpstan-param array{modified_gmt: string, id: int, started?: string}|array{entered_gmt: string, id: int}|null $cursor
+	 * @phpstan-param array<int, true> $skip
 	 * @return array{records: array<int, array<string, mixed>>, post_ids: int[], total_items: int, total_pages: int, next_cursor: string|null, next_position: array{modified_gmt: string, id: int}|null}|\WP_Error The totals are 0 when $cursor is set. `post_ids` has the post of each record, in the same order: the record's own `id` is up to the saai_export_record filter. `next_position` is where the first part goes on, or null at its end; passed back as $cursor, it walks the first part alone, without the export log (the admin download).
 	 */
-	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null, string $started = '' ) {
+	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null, string $started = '', array $skip = array() ) {
 		$type_map      = $this->post_types();
 		$post_type_map = array();
 
@@ -869,8 +871,10 @@ final class Export {
 			'post_type'           => array_keys( $post_type_map ),
 			'post_status'         => 'publish',
 			'has_password'        => false,
-			// With a cursor, one extra row tells whether anything is left.
-			'posts_per_page'      => null === $cursor ? $per_page : $per_page + 1,
+			// One extra row tells whether anything is left. Not the total: other
+			// plugins turn it off (no_found_rows) or change it (found_posts),
+			// and a total too low would end the sync, or the download, early.
+			'posts_per_page'      => $per_page + 1,
 			'paged'               => null === $cursor ? max( 1, $page ) : 1,
 			// Markers read by the filters added below — not real WP_Query
 			// args — so those filters only ever touch this specific query,
@@ -884,7 +888,7 @@ final class Export {
 			// (no table, or stopped until the next request starts it over)
 			// the export works as it did before the log existed.
 			'saai_export_log'     => $log_ready,
-			'saai_export_limit'   => null === $cursor ? array( absint( ( max( 1, $page ) - 1 ) * $per_page ), $per_page ) : array( 0, $per_page + 1 ),
+			'saai_export_limit'   => array( null === $cursor ? absint( ( max( 1, $page ) - 1 ) * $per_page ) : 0, $per_page + 1 ),
 			'no_found_rows'       => null !== $cursor,
 			'ignore_sticky_posts' => true,
 			// next_cursor must come from the same read that ordered the rows.
@@ -968,11 +972,9 @@ final class Export {
 		$total_items = (int) $wp_query->found_posts;
 		$total_pages = (int) ceil( $total_items / $per_page );
 
-		$has_more = null === $cursor
-			? max( 1, $page ) < $total_pages
-			: count( $rows ) > $per_page;
+		$has_more = count( $rows ) > $per_page;
 		$last_row = $has_more ? ( $rows[ min( $per_page, count( $rows ) ) - 1 ] ?? null ) : null;
-		$extra_id = null !== $cursor && $has_more ? (int) $rows[ $per_page ]->ID : 0;
+		$extra_id = $has_more ? (int) $rows[ $per_page ]->ID : 0;
 
 		// Another plugin's JOIN can repeat a row: then this post is not extra.
 		if ( $last_row instanceof \WP_Post && $extra_id === $last_row->ID ) {
@@ -1024,7 +1026,7 @@ final class Export {
 		$records = array();
 
 		foreach ( $posts as $post ) {
-			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID ) {
+			if ( ! $post instanceof \WP_Post || $extra_id === $post->ID || isset( $skip[ $post->ID ] ) ) {
 				continue;
 			}
 
@@ -1104,13 +1106,15 @@ final class Export {
 
 	/**
 	 * Undoes another plugin's suppress_filters on the export query: core
-	 * would then skip export_clauses() and the other filters around it.
+	 * would then skip export_clauses() and the other filters around it. And
+	 * its no_found_rows, which would leave the totals at 0.
 	 *
 	 * @param \WP_Query $query The query about to run.
 	 */
 	public function keep_query_filters( \WP_Query $query ): void {
 		if ( $query->get( 'saai_export_query' ) ) {
 			$query->set( 'suppress_filters', false );
+			$query->set( 'no_found_rows', is_array( $query->get( 'saai_export_cursor' ) ) );
 		}
 	}
 
@@ -1925,8 +1929,9 @@ final class Export {
 	 * Pages by position in the query's order, as the REST endpoint's cursor
 	 * does: with page numbers, a post updated in the meantime would move to
 	 * the end and push an unread one onto a page already read. Such a post
-	 * comes up again at the end, and is not written a second time: the file
-	 * has one record per post.
+	 * comes up again at the end, and is not built and written a second time:
+	 * the file has one record per post, and a post whose own rendering
+	 * updates it can't keep this going.
 	 *
 	 * @param resource $handle   Stream to write to.
 	 * @param string   $format   'jsonl' or 'csv'.
@@ -1942,7 +1947,7 @@ final class Export {
 		$extra_columns = array();
 
 		do {
-			$result = $this->query_records( $type_keys, '', 1, $per_page, $format, $position );
+			$result = $this->query_records( $type_keys, '', 1, $per_page, $format, $position, '', $written );
 
 			if ( is_wp_error( $result ) ) {
 				return $result;
@@ -1952,12 +1957,6 @@ final class Export {
 			$total_items = $total_items ?? $result['total_items'];
 
 			foreach ( $result['records'] as $index => $record ) {
-				$post_id = $result['post_ids'][ $index ];
-
-				if ( isset( $written[ $post_id ] ) ) {
-					continue;
-				}
-
 				if ( count( $written ) >= $limit ) {
 					break;
 				}
@@ -1978,7 +1977,7 @@ final class Export {
 					return self::spool_error();
 				}
 
-				$written[ $post_id ] = true;
+				$written[ $result['post_ids'][ $index ] ] = true;
 			}
 
 			$previous = $position;
@@ -2193,7 +2192,7 @@ final class Export {
 	 * @return string
 	 */
 	private static function csv_cell_value( $value ): string {
-		if ( is_scalar( $value ) ) {
+		if ( is_scalar( $value ) || $value instanceof \Stringable ) {
 			return (string) $value;
 		}
 
