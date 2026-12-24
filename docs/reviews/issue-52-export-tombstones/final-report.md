@@ -48,12 +48,15 @@
 | b05b643 | fix: write the export's updated_at as the stored UTC time, with a Z |
 | e15ef47 | docs: record the two decisions left open by the dev-cycle final report |
 | 36d67ec | docs: say when a single page of the export reads the log |
+| dd7f9a4 | docs: record the Copilot finding on the design sentence and its fix |
+| d3d1207 | fix: stop the export log before a missing table is created |
 
 ### 計画から変えた点
 
 上の 3 点のほかに、次を変えた。どれも `docs/DESIGN.md` §3.6・§7.4 に書いてある。
 
 - **履歴を止めてやり直す**（R1-1・R2-1）: 記録できなかった変更があったとき（行の書き込みの失敗、履歴が動いていない間の変更、有効化の途中の失敗）は、履歴を空にして現在時刻からやり直す。`complete_since` が進むので、利用側はフル同期する
+  - テーブルが無いときは、作る前に開始日時を消す（A2-1、d3d1207）。テーブルを作った直後に処理が途切れても、次のインストールが履歴をやり直す。開始日時を消すクエリが失敗し、その後の処理も途切れたときだけ、古い開始日時が残る（既知の制約。`docs/DESIGN.md` §3.6）
 - **行に書く向きは、保存されている投稿から決める**（G2-1）: フックは出入りがあったことだけを伝え、`removed` / `published` のどちらを書くかは、その時点の投稿テーブルから読む
 - **カーソルの同期を 2 つの部分にした**（G1-1、d38329f。ユーザーが承認）: 更新日時の並びを最後まで返した後、同期を始めた時刻以降に対象に入った投稿を、対象に入った順に返す。カーソルは同期を始めた時刻を持ち回り、末尾の部分は別の形のカーソルで辿る。利用側に見える変化:
   - 応答の末尾は `updated_at` の昇順でなくなり、同じ `id` が 1 回の同期に 2 回出ることがある（`id` で上書き）
@@ -84,10 +87,11 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 | G3 | 0f27789 | Copilot | 1 | 1 | 0 | 上限（3 回目の依頼でも新規指摘があった） |
 | fix | 13fa021 | —（再依頼なし） | — | 1（G1-1） | 0 | 最終報告の後、ユーザーの判断で修正（d38329f） |
 | 自動 | e15ef47 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A1-1） | 1 | 0 | 「Changes recommended」。設計ドキュメントの 1 文を修正 |
+| 自動 | dd7f9a4 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A2-1） | 1 | 0 | 「Changes recommended」。書かれた経路は再現せず、隣の経路で再現したので修正 |
 
 - **Codex が見たのは 9ffa539 まで**。G1 で収束したので、以後は依頼していない。0cdf429（テストと設計の追記）・5d2f07e（G2-1 の修正）・8755194（G3-1 の修正）・d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は Codex のレビューを受けていない
 - **Copilot が依頼に応えて見たのは 0f27789 まで。その後は push への自動レビュー**: 5d2f07e は G3 のレビュー 2 本（0f27789）が、8755194 は push への自動レビュー 1 本（e7b59ac、2026-12-23 21:06 UTC）が対象にした。最後の 1 本は新規指摘なし。見出しは「Needs a closer look」で、理由は下の「未確認」の 2 点（マルチサイトでのサイトの削除、永続オブジェクトキャッシュ）。最終報告の push（13fa021）への自動レビューも新規指摘なしで、開いている指摘として G1-1 だけを挙げていた。その G1-1 は d38329f で修正し、未解決のスレッドは無い
-- **d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は、Codex は見ていない。Copilot は最後の push（e15ef47）への自動レビュー 1 本だけ**: `fix` では再依頼しない。その 1 本は Review effort が Lite で、指摘は A1-1 の 1 件（下の表）。この 3 コミットの変更をどこまで見たかは、レビューからは分からない（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490359576>、2026-12-24 03:22 UTC）。b05b643 は公開済みの項目の書式を変えるコミットで、独立レビューも受けていない（確認ゲートでそう伝えた）。push への Copilot の自動レビューは、「依頼したユーザーの残りクォータが足りない」として d38329f をレビューできなかった（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6487921597>、2026-12-23 22:33 UTC）
+- **d38329f（G1-1 の修正）以降のコミットは、Codex は見ていない。Copilot は push への自動レビューだけ**: `fix` では再依頼しない。自動レビューは、d38329f の push ではクォータ不足でレビューなし、c89e3c1・8219ab9 の push には届かず、e15ef47 と dd7f9a4 の push に 1 本ずつ届いた（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490359576>、<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490600309>）。どちらも Review effort が Lite で、新規指摘が 1 件ずつ（A1-1・A2-1。下の表）。**2 本続けて新規指摘が出ているので、収束はしていない**。d38329f・c89e3c1・b05b643 の変更をどこまで見たかは、レビューからは分からない。b05b643（公開済みの項目の書式を変える）と d3d1207（A2-1 の修正）は、独立レビューも受けていない（確認ゲートでそう伝えた）。d3d1207 の push への自動レビューは、この記録の後に届く（PR 本文と PR のコメントに書く）
 - **G3-1 の場所は推定**: スレッドが無く、レビュー本文の見出し 1 行（「保持期間の契約に反して古い削除 ID を無期限に公開し得る」）から、コードを読んで `Export_Log::removed()` と決めた。レビュー: <https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6486643494>
 
 ### 修正した指摘
@@ -97,6 +101,7 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 | G2-1 | Copilot | Medium（bot は High） | 同じ投稿を 2 つのリクエストが続けて変えると、遅れて走ったフックが古い出入りで新しい行を上書きする。提案の `changed_gmt` の比較は、日時がフックの実行時刻なので効かない。行に書く向きを、書き込む時点で保存されている投稿から決めるようにした | 5d2f07e | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5034682877> |
 | G1-1 | Copilot | Low（bot は High） | カーソルで辿っている途中に公開された予約投稿などが、その回の同期に出ない。G1 では設計どおりとして保留し（0cdf429 でテストと設計に固定）、最終報告の後にユーザーの判断で修正した。カーソルの同期を 2 つの部分にし、更新日時の並びの後に、同期を始めてから対象に入った投稿を続ける | d38329f | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5034216985> |
 | A1-1 | Copilot（自動レビュー） | Low | `docs/DESIGN.md` §7.4 の「`cursor` なしで 1 ページに収まった応答は…履歴も読まない」が実装と合わない、という指摘。主張は 2 つで、(a)「1 ページに収まった最初の応答にも `next_cursor` が付くので、利用側は辿る必要がある」は当たらない（コードは `next_cursor` を作らず、dev サイトの実際の応答も `null`。`modified_after` の有無どちらでも）。(b)「`modified_after` を付けた最初のリクエストは 1 ページでも履歴を読む」は当たっている。動作に問題は無く、文の「履歴も読まない」を、(2) の有無の確認のことだと分かるように直した（ユーザーが「直して解決する」を選択） | 36d67ec | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5041509927> |
+| A2-1 | Copilot（自動レビュー） | Medium | 「テーブルの作成に失敗した後、やり直しで成功すると、古い開始日時のまま履歴が完全として再開する」という指摘。書かれた経路（`dbDelta()` がテーブルを作れずに終わる → 1 時間後に成功）は再現しない（やり直しの時点でテーブルが無いので、履歴は現在時刻からやり直される。テストを足して、修正前のコードで通ることを確認）。隣の経路は再現した: テーブルは作れたが、その直後にインストールが終わった（作成後の確認が接続の断で失敗、リクエストの打ち切り）とき、新しい空のテーブルと古い開始日時が残り、次のインストールが行の無い期間を含んだまま再開する。条件は狭い（古い開始日時が残ったままテーブルが無く、スキーマのオプションも現行でない状態 = テーブルを移さなかったサイト移行でそのオプションも失われた場合、かつ直後の中断、かつ次の試行まで対象の出入りが無い）。修正: テーブルが無いときは、テーブルに触る前に開始日時を消す（有効化と同じ扱い）。条件を 1 つのフラグにまとめ、テストを 3 件追加 | d3d1207 | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5041715843> |
 | G3-1 | Copilot | Medium | 期限切れの行は書き込みのときにだけ消すので、公開も撤回も無いサイトでは `/export/deleted` に出続ける。一覧の下限を、`modified_after` と「現在 − 90 日」の遅いほうにした | 8755194 | スレッドなし（上のレビュー本文） |
 
 ### 修正しなかった指摘（PR 上で未解決のまま残してある）
@@ -122,10 +127,10 @@ d38329f は、どちらの bot も見ていない（上の節）。そこで、�
 
 ## 品質ゲート
 
-- CI: green（8219ab9。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909315>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51467909310>）。b05b643 と e15ef47 の CI も green（PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51499031956>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51499032063>）。その後のコミットは文書だけで、CI は push の後に確かめて PR 本文に書く
-- 品質チェック（b05b643。最後にコードを変えたコミット）: PHPUnit 805 件（2873 assertions。履歴テーブルの無い DB からの実行を含む）、PHPCS 0 件、PHPStan No errors、配布 ZIP の Plugin Check はエラー・警告 0
+- CI: green（dd7f9a4。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51503445022>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51503445000>）。d3d1207 とこの記録のコミットの CI は、push の後に確かめて PR 本文に書く
+- 品質チェック（d3d1207。最後にコードを変えたコミット）: PHPUnit 808 件（2889 assertions。履歴テーブルの無い DB からの実行を含む）、PHPCS 0 件、PHPStan No errors、配布 ZIP の Plugin Check はエラー・警告 0
 - 時刻に依る失敗が無いことの確認: エクスポートのテスト 170 件を、d38329f で 12 回、独立レビューへの対応の後に 8 回続けて流し、すべて green
-- ミューテーション: 対策を 1 つずつ外す 57 種をすべて検出（b05b643。G1-1 の修正の 28 種 + それまでの 23 種 + 独立レビューの指摘を名指す 3 種 + `updated_at` の書式の 3 種〔`Z` を外す、サイトのタイムゾーンで読み直してから `Z` を付ける、1.0.5 の書式に戻す〕）。IR-1 は、日時を外す場所を d38329f の位置へ戻すと、キャッシュの確認とフックの確認のどちらでも落ちることを確かめた
+- ミューテーション: 対策を 1 つずつ外す 61 種をすべて検出（d3d1207。G1-1 の修正の 28 種 + それまでの 23 種 + 独立レビューの指摘を名指す 3 種 + `updated_at` の書式の 3 種 + A2-1 の 4 種〔テーブルが無いことを「やり直す」に数えない、有効化を数えない、テーブルに触る前に止めない、テーブルが無いときだけ後から止める〕）。A2-1 の最初の修正では 3 種が未検出になった（同じ結果になる 2 つの条件が並び、既存のテストがどちらで通っているかを区別できなくなった）。条件を 1 つのフラグにまとめ、開始日時を消すクエリが一度失敗する場合のテストを足して、すべて検出に戻した。IR-1 は、日時を外す場所を d38329f の位置へ戻すと、キャッシュの確認とフックの確認のどちらでも落ちることを確かめた
 - dev サイトの実際の HTTP: ゴミ箱・下書き・完全削除・パスワード・再公開・予約公開・JSONL と CORS・カーソル・テーブルの作り直し・有効化でのやり直し・期限切れの行。確かめたコミットは PR 本文の「テスト内容」に書いてある。G1-1 の修正（d38329f）では、`per_page=1` でカーソルを辿る途中に、カーソルより前の位置の予約投稿を公開し、最後のページの `next_cursor`（JSONL では `X-SAAI-Next-Cursor`）が末尾の部分を指して、次のページでその投稿が届くことを確かめた。c89e3c1 では実際の HTTP を流し直していない（応答を変えない変更で、PHPUnit は REST のディスパッチを通している）。b05b643 では、`/export` の JSON と JSONL の `updated_at` が `Z` 付きで返ること、その値を `modified_after` に戻すと同じ投稿が先頭に返ること、`/export/deleted` の日時は変わらないことを確かめた
 - 既存の E2E: 32 件 green（手元は c66a074、CI は d38329f）
 - 見た目: 対象外（画面の表示と文言を変えていない）
@@ -147,8 +152,8 @@ G2-1 は、同じ投稿への同時の保存で、履歴の行が投稿の状態
 ## 次にできること（人間の判断）
 
 - 1.1.0 のリリース準備（`release-free` の `prep`）で、Upgrade Notice に次の 2 つを入れる: `updated_at` の末尾に `Z` が付くこと（固定の書式で読む利用側は直す）、更新したら利用側は 1 回フル同期すること。Upgrade Notice は `prep` で書く決まりなので、ここでは readme の Changelog にだけ書いた
-- Codex に G2・G3 の修正、G1-1 の修正（d38329f・c89e3c1）、`updated_at` の書式の変更（b05b643）も見せるなら、PR に `@codex review` を投稿する（このサイクルでは依頼していない）
-- G1-1 の修正と `updated_at` の書式の変更に Copilot のレビューを付けるなら、`gh pr edit 129 --add-reviewer @copilot`（`fix` では再依頼していない。push への自動レビューは、d38329f ではクォータ不足で届かなかった）
+- Codex に G2・G3 の修正、G1-1 の修正（d38329f・c89e3c1）、`updated_at` の書式の変更（b05b643）、A2-1 の修正（d3d1207）も見せるなら、PR に `@codex review` を投稿する（このサイクルでは依頼していない）
+- Copilot に通常のレビュー（Lite でないもの）を依頼するなら、`gh pr edit 129 --add-reviewer @copilot`（`fix` では再依頼していない。push への自動レビューは Lite で、直近 2 本とも新規指摘が 1 件ずつ出ている。次の push にも届く見込みで、どこまで追うかは人間が決める）
 - マージ（GitHub 上で人間が行う）→ マージ後は `/post-merge`
 - post-merge で `.claude/rules/` に足す候補:
   - テストケースが REST サーバーを抱えたままだと、全体のテストがメモリ上限に達する（`testing.md`）
@@ -159,5 +164,7 @@ G2-1 は、同じ投稿への同時の保存で、履歴の行が投稿の状態
   - 「その時刻以降」を秒単位の日時で比べるテストは 1 秒の中で走るので、境界が包含だと、直前に作った行も「以降」に入る（`testing.md`）
   - 投稿を公開するとフックがきれいな写しをオブジェクトキャッシュに入れ、後からの `update_post_caches()` は上書きしない（`wp_cache_add`）。「キャッシュに残らない」を見るテストは、先に `clean_post_cache()` しないと落ちえない（`testing.md`）
   - 「条件 A でも B でも落ちる」テストは、どちらで落ちているかを確かめる（履歴の行で落ちていて、クエリの条件を外しても通るテストがあった。`testing.md`）
+  - 途中で終わりうる複数手順の処理（テーブルの作成 → 確認 → 状態の更新）では、「やり直しが要る」印を、失敗しうる最初の手順の前に付ける。後で付けると、途中で途切れた状態を次の実行が「正常」と読む（`Export_Log::install()`、A2-1。`wordpress-core.md`）
+  - レビューの指摘は、書かれた経路が再現しなくても、同じ結論になる隣の経路をテストで探してから誤検知と決める（A2-1 は書かれた経路が再現せず、隣の経路が再現した）
   - `mysql_to_rfc3339()` は渡した値をサイトのタイムゾーンで読み、オフセットを落として返す。UTC の列（`*_gmt`）を渡すと、夏時間に入る日の存在しない 1 時間が 1 時間先にずれ、`Z` も付かない。UTC の値は自分で書式にする（`Export::utc_datetime()`。`markdown-export.md`）
 - `composer analyze` が「PHPStan 2.x is available」と案内する（今回は上げていない）
