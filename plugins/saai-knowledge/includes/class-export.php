@@ -450,15 +450,15 @@ final class Export {
 	}
 
 	/**
-	 * A UTC "Y-m-d H:i:s" as the deleted route writes it: ISO 8601 with the
-	 * "Z". A client compares `complete_since` with a time of its own, and a
+	 * A UTC "Y-m-d H:i:s" as both routes write it: ISO 8601 with the "Z". A
+	 * client compares `complete_since` with a time of its own, and a
 	 * date-time without an offset reads as local time to many parsers
-	 * (JavaScript's Date among them). The export's `updated_at` has no "Z":
-	 * it is older than this route, and nothing is compared with it.
+	 * (JavaScript's Date among them). The export's `updated_at` had no "Z"
+	 * until 1.1.0, as core's own REST dates have none.
 	 *
 	 * Not mysql_to_rfc3339(): that reads the value in the site's timezone,
 	 * and a time in the hour daylight saving time skips there comes back an
-	 * hour later.
+	 * hour later (`updated_at` did, until 1.1.0).
 	 *
 	 * @param string $mysql_gmt UTC "Y-m-d H:i:s".
 	 * @return string
@@ -1293,7 +1293,7 @@ final class Export {
 				'categories'       => $this->term_names( $post, 'saai_category' ),
 				'tags'             => $this->term_names( $post, 'saai_tag' ),
 				'url'              => (string) get_permalink( $post ),
-				'updated_at'       => mysql_to_rfc3339( $post->post_modified_gmt ),
+				'updated_at'       => self::utc_datetime( $post->post_modified_gmt ),
 			);
 
 			if ( 'kb' === $type_key ) {

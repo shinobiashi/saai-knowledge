@@ -616,7 +616,7 @@ class Test_Export extends WP_UnitTestCase {
 
 		$this->assertSame( array( $scheduled ), wp_list_pluck( $records, 'id' ) );
 		// Its own date, not the time it was published.
-		$this->assertSame( mysql_to_rfc3339( $modified_gmt ), $records[0]['updated_at'] );
+		$this->assertSame( str_replace( ' ', 'T', $modified_gmt ) . 'Z', $records[0]['updated_at'] );
 
 		$later = $this->export( array( 'modified_after' => gmdate( 'Y-m-d\TH:i:s\Z', strtotime( '+1 hour' ) ) ) )->get_data();
 
@@ -644,7 +644,7 @@ class Test_Export extends WP_UnitTestCase {
 
 		$this->assertSame( array( $imported ), wp_list_pluck( $data['records'], 'id' ) );
 		$this->assertSame( 1, $data['total_items'] );
-		$this->assertSame( '2020-01-01T00:00:00', $data['records'][0]['updated_at'] );
+		$this->assertSame( '2020-01-01T00:00:00Z', $data['records'][0]['updated_at'] );
 	}
 
 	/**
@@ -1962,7 +1962,101 @@ class Test_Export extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Refund policy body.', $record['content_plain'] );
 		$this->assertStringNotContainsString( '#', $record['content_plain'] );
 		$this->assertSame( get_permalink( $post_id ), $record['url'] );
-		$this->assertNotFalse( strtotime( $record['updated_at'] ) );
+		$this->assertSame( str_replace( ' ', 'T', get_post( $post_id )->post_modified_gmt ) . 'Z', $record['updated_at'] );
+	}
+
+	/**
+	 * `updated_at` is UTC and says so: ISO 8601 with the "Z", as the dates
+	 * of the removed list are. Without it, many parsers (JavaScript's Date
+	 * among them) read the value as local time.
+	 */
+	public function test_updated_at_is_utc_with_a_z() {
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$this->assertSame( '2026-06-01T03:04:05Z', $this->export()->get_data()['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * It is the stored UTC value, whatever the site's timezone. Core's
+	 * mysql_to_rfc3339() reads its argument in the site's timezone, where
+	 * the hour that daylight saving time skips doesn't exist: PHP moves such
+	 * a time an hour on (1.0 to 1.0.5 did, backlog R2-X1 of issue-52).
+	 */
+	public function test_updated_at_is_the_stored_utc_time_whatever_the_site_timezone() {
+		update_option( 'timezone_string', 'America/New_York' );
+
+		// 02:30 on the day New York's clocks go from 02:00 straight to 03:00:
+		// the second Sunday of March.
+		$day = gmdate( 'Y-m-d', strtotime( 'second sunday of march 2026 UTC' ) );
+
+		$this->assertSame( '03:30', ( new DateTimeImmutable( "{$day} 02:30:00", new DateTimeZone( 'America/New_York' ) ) )->format( 'H:i' ), 'New York should skip this time.' );
+
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, "{$day}T02:30:00Z" );
+
+		$this->assertSame( "{$day}T02:30:00Z", $this->export()->get_data()['records'][0]['updated_at'] );
+
+		// The same on a site ahead of UTC, where the value was never moved
+		// but would be if it were read as local time and converted.
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$this->assertSame( "{$day}T02:30:00Z", $this->export()->get_data()['records'][0]['updated_at'] );
+	}
+
+	/**
+	 * The value a client received can be passed back as `modified_after`
+	 * and means the same instant: the post itself is included (the bound is
+	 * inclusive), and one second later it is not.
+	 */
+	public function test_updated_at_passed_back_as_modified_after_is_the_same_instant() {
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$updated_at = $this->export()->get_data()['records'][0]['updated_at'];
+
+		$this->assertSame( array( $post_id ), wp_list_pluck( $this->export( array( 'modified_after' => $updated_at ) )->get_data()['records'], 'id' ) );
+		$this->assertSame( array(), $this->export( array( 'modified_after' => '2026-06-01T03:04:06Z' ) )->get_data()['records'] );
+	}
+
+	/**
+	 * The admin download writes the same records, so its `updated_at` column
+	 * is the same value: the CSV cell is not rewritten on the way.
+	 */
+	public function test_the_csv_download_has_the_same_updated_at() {
+		$post_id = $this->create_post( 'saai_faq', 'Refund policy' );
+
+		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
+
+		$records = $this->export()->get_data()['records'];
+		$method  = new ReflectionMethod( $this->export, 'stream_csv' );
+		$method->setAccessible( true );
+
+		ob_start();
+		$method->invoke( $this->export, $records );
+		$csv = (string) ob_get_clean();
+
+		// The body has line breaks inside a quoted cell: parsed as CSV, not
+		// split into lines.
+		$stream = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream for CSV-parsing this test's captured output, not the filesystem.
+
+		fwrite( $stream, substr( $csv, 3 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- writing to the in-memory stream above; strips the leading UTF-8 BOM.
+		rewind( $stream );
+
+		$header = fgetcsv( $stream, 0, ',', '"', '' );
+		$row    = fgetcsv( $stream, 0, ',', '"', '' );
+
+		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the in-memory stream opened above, not a filesystem handle.
+
+		$this->assertIsArray( $header );
+		$this->assertIsArray( $row );
+		$this->assertContains( 'updated_at', $header );
+		$this->assertSame( '2026-06-01T03:04:05Z', $row[ array_search( 'updated_at', $header, true ) ] );
 	}
 
 	/**
@@ -2544,7 +2638,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array( 'Billing', array( 'nested', 'array' ) ),
 				'tags'             => 'not-an-array',
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
@@ -2645,7 +2739,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array( '@mention' ),
 				'tags'             => array( 'safe-tag' ),
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
@@ -2712,7 +2806,7 @@ class Test_Export extends WP_UnitTestCase {
 				'categories'       => array(),
 				'tags'             => array(),
 				'url'              => 'http://example.test/faq/x/',
-				'updated_at'       => '2026-01-01T00:00:00',
+				'updated_at'       => '2026-01-01T00:00:00Z',
 			),
 		);
 
