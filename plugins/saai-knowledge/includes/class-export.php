@@ -53,10 +53,10 @@ final class Export {
 	private const MAX_PER_PAGE = 200;
 
 	/**
-	 * Upper bound on how many records the one-shot admin download pulls in a
-	 * single query. A site with more published items than this should use
-	 * the paginated REST endpoint (cursor/per_page) instead — same "cap
-	 * instead of posts_per_page => -1" reasoning as Llms_Index::MAX_ITEMS_PER_TYPE.
+	 * Upper bound on how many records the one-shot admin download writes. A
+	 * site with more published items than this should use the paginated REST
+	 * endpoint (cursor/per_page) instead — same "cap instead of
+	 * posts_per_page => -1" reasoning as Llms_Index::MAX_ITEMS_PER_TYPE.
 	 *
 	 * @var int
 	 */
@@ -833,8 +833,8 @@ final class Export {
 	 * @param string   $format         'json'/'jsonl' (REST) or 'csv' (admin download) — passed through to the saai_export_record filter.
 	 * @param array    $cursor         Position to continue after, see parse_export_cursor(), or null to page by number.
 	 * @param string   $started        UTC "Y-m-d H:i:s" a sync beginning with this page began at, for its next_cursor, or '' when the caller follows no cursor (the admin download): next_cursor is then null.
-	 * @phpstan-param array{modified_gmt: string, id: int, started: string}|array{entered_gmt: string, id: int}|null $cursor
-	 * @return array{records: array<int, array<string, mixed>>, total_items: int, total_pages: int, next_cursor: string|null}|\WP_Error The totals are 0 when $cursor is set.
+	 * @phpstan-param array{modified_gmt: string, id: int, started?: string}|array{entered_gmt: string, id: int}|null $cursor
+	 * @return array{records: array<int, array<string, mixed>>, post_ids: int[], total_items: int, total_pages: int, next_cursor: string|null, next_position: array{modified_gmt: string, id: int}|null}|\WP_Error The totals are 0 when $cursor is set. `post_ids` has the post of each record, in the same order: the record's own `id` is up to the saai_export_record filter. `next_position` is where the first part goes on, or null at its end; passed back as $cursor, it walks the first part alone, without the export log (the admin download).
 	 */
 	private function query_records( array $type_keys, string $modified_after, int $page, int $per_page, string $format, ?array $cursor = null, string $started = '' ) {
 		$type_map      = $this->post_types();
@@ -855,10 +855,12 @@ final class Export {
 		// when the log starts over, which tells the client to sync in full.
 		if ( ! $post_type_map || ( $entered && ! $log_ready ) ) {
 			return array(
-				'records'     => array(),
-				'total_items' => 0,
-				'total_pages' => 0,
-				'next_cursor' => null,
+				'records'       => array(),
+				'post_ids'      => array(),
+				'total_items'   => 0,
+				'total_pages'   => 0,
+				'next_cursor'   => null,
+				'next_position' => null,
 			);
 		}
 
@@ -948,7 +950,7 @@ final class Export {
 			remove_filter( 'posts_results', $capture, PHP_INT_MIN );
 		}
 
-		$failed = new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+		$failed = self::query_failed();
 
 		// Without this, a failed query would look like the end of the sync.
 		if ( '' !== $db_error ) {
@@ -977,7 +979,15 @@ final class Export {
 			$extra_id = 0;
 		}
 
-		$next_cursor = null;
+		$next_cursor   = null;
+		$next_position = null;
+
+		if ( $last_row instanceof \WP_Post && ! $entered ) {
+			$next_position = array(
+				'modified_gmt' => $last_row->post_modified_gmt,
+				'id'           => $last_row->ID,
+			);
+		}
 
 		if ( $last_row instanceof \WP_Post && $entered ) {
 			$entered_gmt = $entered_at[ $last_row->ID ] ?? '';
@@ -1028,10 +1038,12 @@ final class Export {
 		}
 
 		return array(
-			'records'     => array_values( $records ),
-			'total_items' => $total_items,
-			'total_pages' => $total_pages,
-			'next_cursor' => $next_cursor,
+			'records'       => array_values( $records ),
+			'post_ids'      => array_keys( $records ),
+			'total_items'   => $total_items,
+			'total_pages'   => $total_pages,
+			'next_cursor'   => $next_cursor,
+			'next_position' => $next_position,
 		);
 	}
 
@@ -1818,13 +1830,17 @@ final class Export {
 	}
 
 	/**
-	 * The admin-post.php handler: streams up to MAX_DOWNLOAD_ITEMS published
+	 * The admin-post.php handler: sends up to MAX_DOWNLOAD_ITEMS published
 	 * FAQ/KB/glossary records as a JSONL or CSV file attachment — a site
 	 * with more published items than that gets a silently truncated file
 	 * unless it notices the `X-SAAI-Export-Truncated` response header (see
 	 * below); render_page()'s own copy points such a site at the REST
 	 * endpoint's cursor pagination instead (Copilot review: the
 	 * docblock previously claimed "every" record unconditionally).
+	 *
+	 * The file is built in a temporary stream first and sent once it is
+	 * complete: a failure on any page is still an error page, not a file
+	 * that ends early and looks whole.
 	 */
 	public function handle_download(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -1850,17 +1866,36 @@ final class Export {
 			set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_set_time_limit, Squiz.PHP.DiscouragedFunctions.Discouraged
 		}
 
-		$result = $this->query_records( array_keys( $this->post_types() ), '', 1, self::MAX_DOWNLOAD_ITEMS, $format );
+		// Kept in memory up to 2 MB, then in a file in the server's temporary
+		// directory that PHP removes itself, however the request ends.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a temporary stream; WP_Filesystem has no equivalent.
+		$handle = fopen( 'php://temp', 'w+b' );
+
+		if ( false === $handle ) {
+			wp_die( esc_html( self::spool_error()->get_error_message() ), '', array( 'response' => 500 ) );
+		}
+
+		$result = $this->spool_download( $handle, $format );
 
 		if ( is_wp_error( $result ) ) {
 			wp_die( esc_html( $result->get_error_message() ), '', array( 'response' => 500 ) );
+		}
+
+		rewind( $handle );
+
+		// Through an output buffer, the whole file could be in memory again.
+		// Dropped rather than sent: whatever another plugin printed is not
+		// part of the file. PHP's own compression is such a buffer too, so
+		// only the web server's applies.
+		while ( ob_get_level() > 0 && ( ob_get_status()['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) ) {
+			ob_end_clean();
 		}
 
 		nocache_headers();
 		header( 'X-Content-Type-Options: nosniff' );
 		header( 'Content-Disposition: attachment; filename="saai-knowledge-export-' . gmdate( 'Y-m-d' ) . '.' . $format . '"' );
 
-		// found_posts (query_records()'s 'total_items') reflects the *true*
+		// found_posts (spool_download()'s 'total_items') reflects the *true*
 		// matching count regardless of the MAX_DOWNLOAD_ITEMS cap applied
 		// above — comparing the two here is how a caller that only looks at
 		// the downloaded file's own content (with no visibility into how
@@ -1873,43 +1908,236 @@ final class Export {
 		}
 
 		if ( 'csv' === $format ) {
-			$this->stream_csv( $result['records'] );
+			$this->stream_csv( self::spooled_rows( $handle ), $result['extra_columns'] );
 		} else {
-			header( 'Content-Type: application/x-ndjson; charset=utf-8' );
-
-			foreach ( $result['records'] as $record ) {
-				// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- newline-delimited JSON body, not HTML.
-				echo self::jsonl_line( $record );
-			}
+			$this->stream_jsonl( $handle );
 		}
 
 		exit;
 	}
 
 	/**
+	 * Writes the download's records into a stream, one page of them in memory
+	 * at a time (Issue #50): the file's own lines for JSONL, spooled_rows()'
+	 * rows for CSV, whose header can't be written before the last record is
+	 * known (see `extra_columns`).
+	 *
+	 * Pages by position in the query's order, as the REST endpoint's cursor
+	 * does: with page numbers, a post updated in the meantime would move to
+	 * the end and push an unread one onto a page already read. Such a post
+	 * comes up again at the end, and is not written a second time: the file
+	 * has one record per post.
+	 *
+	 * @param resource $handle   Stream to write to.
+	 * @param string   $format   'jsonl' or 'csv'.
+	 * @param int      $limit    The most records to write.
+	 * @param int      $per_page Records to hold in memory at a time.
+	 * @return array{total_items: int, extra_columns: array<int, int|string>}|\WP_Error `total_items` is how many posts matched, whatever the limit. `extra_columns` are the CSV columns beyond CSV_BASE_COLUMNS: every other key present on any record, sorted for a stable, deterministic column order regardless of which record a given key first appears on.
+	 */
+	private function spool_download( $handle, string $format, int $limit = self::MAX_DOWNLOAD_ITEMS, int $per_page = self::MAX_PER_PAGE ) {
+		$type_keys     = array_keys( $this->post_types() );
+		$position      = null;
+		$total_items   = null;
+		$written       = array();
+		$extra_columns = array();
+
+		do {
+			$result = $this->query_records( $type_keys, '', 1, $per_page, $format, $position );
+
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+
+			// The first page's: only that one counts every matching post.
+			$total_items = $total_items ?? $result['total_items'];
+
+			foreach ( $result['records'] as $index => $record ) {
+				$post_id = $result['post_ids'][ $index ];
+
+				if ( isset( $written[ $post_id ] ) ) {
+					continue;
+				}
+
+				if ( count( $written ) >= $limit ) {
+					break;
+				}
+
+				if ( 'csv' === $format ) {
+					$row            = self::csv_row( $record );
+					$extra_columns += array_fill_keys( array_keys( array_diff_key( $row, array_flip( self::CSV_BASE_COLUMNS ) ) ), true );
+
+					// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- strings only (csv_row()), read back by spooled_rows() in this same request.
+					$line = serialize( $row );
+					$line = strlen( $line ) . "\n" . $line;
+				} else {
+					$line = self::jsonl_line( $record );
+				}
+
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- the temporary stream handle_download() opened.
+				if ( strlen( $line ) !== fwrite( $handle, $line ) ) {
+					return self::spool_error();
+				}
+
+				$written[ $post_id ] = true;
+			}
+
+			$previous = $position;
+			$position = $result['next_position'];
+
+			// Another plugin rewriting the finished SQL can take the position
+			// out of it. Every page would then be the same one, and there is
+			// no time limit here to end that.
+			if ( null !== $previous && null !== $position && array_values( $position ) <= array_values( $previous ) ) {
+				return self::query_failed();
+			}
+
+			// Not only the records: the posts, meta, and terms of every page
+			// would stay in the object cache until the request ends, and the
+			// headings of every article in their memo.
+			unset( $result, $record );
+			Heading_Anchors::forget();
+
+			if ( wp_cache_supports( 'flush_runtime' ) ) {
+				wp_cache_flush_runtime();
+			}
+
+			$is_full = count( $written ) >= $limit;
+		} while ( null !== $position && ! $is_full );
+
+		$extra_columns = array_keys( $extra_columns );
+		sort( $extra_columns );
+
+		return array(
+			'total_items'   => (int) $total_items,
+			'extra_columns' => $extra_columns,
+		);
+	}
+
+	/**
+	 * Streams the JSONL lines spool_download() wrote to the current output
+	 * buffer.
+	 *
+	 * Not fpassthru(): it can hand over a file as a single string, all of
+	 * which an output buffer would then hold.
+	 *
+	 * @param resource $handle Stream, at its start.
+	 */
+	private function stream_jsonl( $handle ): void {
+		// See maybe_serve_jsonl()'s identical guard.
+		if ( ! headers_sent() ) {
+			header( 'Content-Type: application/x-ndjson; charset=utf-8' );
+		}
+
+		while ( ! feof( $handle ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped, WordPress.WP.AlternativeFunctions.file_system_operations_fread -- newline-delimited JSON body, not HTML, from the temporary stream handle_download() opened.
+			echo fread( $handle, 65536 );
+		}
+	}
+
+	/**
+	 * Reads back the CSV rows spool_download() wrote, one at a time. Each is
+	 * its length on a line of its own, then the row: a cell can have line
+	 * breaks in it.
+	 *
+	 * @param resource $handle Stream, at its start.
+	 * @return \Generator<int, array<int|string, string>>
+	 */
+	private static function spooled_rows( $handle ): \Generator {
+		$length = fgets( $handle );
+
+		while ( false !== $length ) {
+			// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_unserialize -- strings only, written by spool_download() in this same request.
+			$row = unserialize( (string) stream_get_contents( $handle, (int) $length ), array( 'allowed_classes' => false ) );
+
+			if ( is_array( $row ) ) {
+				yield $row;
+			}
+
+			$length = fgets( $handle );
+		}
+	}
+
+	/**
+	 * The error for a query whose answer can't be used.
+	 *
+	 * @return \WP_Error
+	 */
+	private static function query_failed(): \WP_Error {
+		return new \WP_Error( 'saai_export_query_failed', __( 'The content could not be read from the database. Please try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+	}
+
+	/**
+	 * The error for a download that can't be written to the temporary stream:
+	 * the server's disk is full, or its temporary directory isn't writable.
+	 *
+	 * @return \WP_Error
+	 */
+	private static function spool_error(): \WP_Error {
+		return new \WP_Error( 'saai_export_spool_failed', __( 'The export file could not be written to the temporary directory of the server. Please check its free space and permissions, and try again.', 'saai-knowledge' ), array( 'status' => 500 ) );
+	}
+
+	/**
 	 * The CSV column names built directly from every record, in a fixed
 	 * order — every other key present on any record becomes an extra
-	 * trailing column (see extra_csv_columns()).
+	 * trailing column (see spool_download()).
 	 *
 	 * @var string[]
 	 */
 	private const CSV_BASE_COLUMNS = array( 'id', 'type', 'title', 'content_markdown', 'content_plain', 'categories', 'tags', 'url', 'updated_at' );
 
 	/**
-	 * Streams records as CSV to the current output buffer. Nested base
-	 * fields (categories/tags) are flattened to a "; "-joined string;
-	 * `sections` (KB only) is omitted entirely — a flat spreadsheet row has
-	 * no natural place for a nested chunk list, which is exactly what the
-	 * JSONL/JSON formats are for. Any *other* key a `saai_export_record`
-	 * callback added (the paid add-on's product ID/SKU/category metadata,
-	 * per docs/DESIGN-HOOKS-API.md section 3.4) becomes its own trailing
-	 * column instead of being silently dropped — the admin CSV download is
+	 * One record's CSV cells by column name. Nested base fields
+	 * (categories/tags) are flattened to a "; "-joined string; `sections`
+	 * (KB only) is omitted entirely — a flat spreadsheet row has no natural
+	 * place for a nested chunk list, which is exactly what the JSONL/JSON
+	 * formats are for. Any *other* key a `saai_export_record` callback added
+	 * (the paid add-on's product ID/SKU/category metadata, per
+	 * docs/DESIGN-HOOKS-API.md section 3.4) becomes its own trailing column
+	 * instead of being silently dropped — the admin CSV download is
 	 * documented as carrying "the same content" as JSON/JSONL, which would
 	 * otherwise not hold for that metadata (Codex review).
 	 *
-	 * @param array<int, array<string, mixed>> $records Records, see build_record().
+	 * @param array<int|string, mixed> $record Record, see build_record().
+	 * @return array<int|string, string>
 	 */
-	private function stream_csv( array $records ): void {
+	private static function csv_row( array $record ): array {
+		$row = array(
+			'id'               => self::csv_cell_value( $record['id'] ?? '' ),
+			'type'             => self::csv_cell_value( $record['type'] ?? '' ),
+			'title'            => self::escape_csv_formula( $record['title'] ?? '' ),
+			'content_markdown' => self::escape_csv_formula( $record['content_markdown'] ?? '' ),
+			'content_plain'    => self::escape_csv_formula( $record['content_plain'] ?? '' ),
+			// csv_cell_value() (not a bare implode()): saai_export_record
+			// is a public filter, so categories/tags aren't guaranteed to
+			// stay an array of plain strings — an implode() over an
+			// array containing a nested array/object emits a PHP
+			// "Array to string conversion" warning, which under
+			// WP_DEBUG + display_errors gets echoed straight into this
+			// CSV response, corrupting the download (Copilot review).
+			'categories'       => self::escape_csv_formula( self::csv_cell_value( $record['categories'] ?? array() ) ),
+			'tags'             => self::escape_csv_formula( self::csv_cell_value( $record['tags'] ?? array() ) ),
+			'url'              => self::csv_cell_value( $record['url'] ?? '' ),
+			'updated_at'       => self::csv_cell_value( $record['updated_at'] ?? '' ),
+		);
+
+		foreach ( $record as $key => $value ) {
+			if ( ! in_array( $key, self::CSV_BASE_COLUMNS, true ) && 'sections' !== $key ) {
+				$row[ $key ] = self::escape_csv_formula( self::csv_cell_value( $value ) );
+			}
+		}
+
+		return $row;
+	}
+
+	/**
+	 * Streams rows as CSV to the current output buffer. Not every row
+	 * necessarily has every extra column (e.g. only product-linked FAQs
+	 * might get a `product_id`): a missing one is an empty cell.
+	 *
+	 * @param iterable<array<int|string, string>> $rows          Rows, see csv_row().
+	 * @param array<int, int|string>              $extra_columns Columns to add after CSV_BASE_COLUMNS, see spool_download().
+	 */
+	private function stream_csv( iterable $rows, array $extra_columns ): void {
 		// See maybe_serve_jsonl()'s identical guard: false for every real
 		// request at this point, only relevant when this method is called
 		// directly (e.g. from a test) after some earlier, unrelated output
@@ -1930,7 +2158,7 @@ final class Export {
 			return;
 		}
 
-		$extra_columns = self::extra_csv_columns( $records );
+		$columns = array_merge( self::CSV_BASE_COLUMNS, $extra_columns );
 
 		// PHP 8.4 deprecates omitting $escape (a future version changes its
 		// default from "\" to ""); passing "" explicitly here opts in early
@@ -1938,65 +2166,19 @@ final class Export {
 		// most other CSV consumers (Excel, Python's csv module) already
 		// assume: a field is escaped solely by doubling its enclosure
 		// character (RFC 4180), not by a preceding backslash.
-		fputcsv( $handle, array_merge( self::CSV_BASE_COLUMNS, $extra_columns ), ',', '"', '' );
+		fputcsv( $handle, $columns, ',', '"', '' );
 
-		foreach ( $records as $record ) {
-			$row = array(
-				$record['id'] ?? '',
-				$record['type'] ?? '',
-				self::escape_csv_formula( $record['title'] ?? '' ),
-				self::escape_csv_formula( $record['content_markdown'] ?? '' ),
-				self::escape_csv_formula( $record['content_plain'] ?? '' ),
-				// csv_cell_value() (not a bare implode()): saai_export_record
-				// is a public filter, so categories/tags aren't guaranteed to
-				// stay an array of plain strings — an implode() over an
-				// array containing a nested array/object emits a PHP
-				// "Array to string conversion" warning, which under
-				// WP_DEBUG + display_errors gets echoed straight into this
-				// CSV response, corrupting the download (Copilot review).
-				self::escape_csv_formula( self::csv_cell_value( $record['categories'] ?? array() ) ),
-				self::escape_csv_formula( self::csv_cell_value( $record['tags'] ?? array() ) ),
-				$record['url'] ?? '',
-				$record['updated_at'] ?? '',
-			);
+		foreach ( $rows as $row ) {
+			$cells = array();
 
-			foreach ( $extra_columns as $column ) {
-				$row[] = self::escape_csv_formula( self::csv_cell_value( $record[ $column ] ?? '' ) );
+			foreach ( $columns as $column ) {
+				$cells[] = $row[ $column ] ?? '';
 			}
 
-			fputcsv( $handle, $row, ',', '"', '' );
+			fputcsv( $handle, $cells, ',', '"', '' );
 		}
 
 		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the php://output stream opened above, not a filesystem handle.
-	}
-
-	/**
-	 * Every key present on any record beyond CSV_BASE_COLUMNS and `sections`
-	 * (KB's own nested field, always excluded — see stream_csv()'s
-	 * docblock), sorted for a stable, deterministic column order regardless
-	 * of which record a given extra key first appears on. Not every record
-	 * necessarily carries every extra key (e.g. only product-linked FAQs
-	 * might get a `product_id`); stream_csv() fills a row's missing extra
-	 * columns with an empty cell.
-	 *
-	 * @param array<int, array<string, mixed>> $records Records, see build_record().
-	 * @return string[]
-	 */
-	private static function extra_csv_columns( array $records ): array {
-		$extra = array();
-
-		foreach ( $records as $record ) {
-			foreach ( array_keys( $record ) as $key ) {
-				if ( ! in_array( $key, self::CSV_BASE_COLUMNS, true ) && 'sections' !== $key ) {
-					$extra[ $key ] = true;
-				}
-			}
-		}
-
-		$columns = array_keys( $extra );
-		sort( $columns );
-
-		return $columns;
 	}
 
 	/**

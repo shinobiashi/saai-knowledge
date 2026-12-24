@@ -79,6 +79,15 @@ final class Heading_Anchors {
 	}
 
 	/**
+	 * Empties the memo of extract(). For a request that goes through the
+	 * articles in bulk (the RAG export's download), where it would keep the
+	 * headings of every one of them.
+	 */
+	public static function forget(): void {
+		self::$memo = array();
+	}
+
+	/**
 	 * The headings to show in the table of contents, with the public filter applied.
 	 *
 	 * Headings with no visible text (kept by extract() for positional

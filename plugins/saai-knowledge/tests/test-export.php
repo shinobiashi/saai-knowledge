@@ -2033,30 +2033,10 @@ class Test_Export extends WP_UnitTestCase {
 
 		$this->set_modified( $post_id, '2026-06-01T03:04:05Z' );
 
-		$records = $this->export()->get_data()['records'];
-		$method  = new ReflectionMethod( $this->export, 'stream_csv' );
-		$method->setAccessible( true );
+		$rows = $this->parse_csv( $this->download( 'csv' ) );
 
-		ob_start();
-		$method->invoke( $this->export, $records );
-		$csv = (string) ob_get_clean();
-
-		// The body has line breaks inside a quoted cell: parsed as CSV, not
-		// split into lines.
-		$stream = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream for CSV-parsing this test's captured output, not the filesystem.
-
-		fwrite( $stream, substr( $csv, 3 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- writing to the in-memory stream above; strips the leading UTF-8 BOM.
-		rewind( $stream );
-
-		$header = fgetcsv( $stream, 0, ',', '"', '' );
-		$row    = fgetcsv( $stream, 0, ',', '"', '' );
-
-		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the in-memory stream opened above, not a filesystem handle.
-
-		$this->assertIsArray( $header );
-		$this->assertIsArray( $row );
-		$this->assertContains( 'updated_at', $header );
-		$this->assertSame( '2026-06-01T03:04:05Z', $row[ array_search( 'updated_at', $header, true ) ] );
+		$this->assertCount( 1, $rows );
+		$this->assertSame( '2026-06-01T03:04:05Z', $rows[0]['updated_at'] );
 	}
 
 	/**
@@ -2642,12 +2622,7 @@ class Test_Export extends WP_UnitTestCase {
 			),
 		);
 
-		$method = new ReflectionMethod( $this->export, 'stream_csv' );
-		$method->setAccessible( true );
-
-		ob_start();
-		$method->invoke( $this->export, $records );
-		$csv = ob_get_clean();
+		$csv = $this->csv_of( $records );
 
 		$this->assertStringNotContainsString( 'Array to string conversion', $csv );
 		$this->assertStringContainsString( 'Safe title', $csv );
@@ -2743,12 +2718,7 @@ class Test_Export extends WP_UnitTestCase {
 			),
 		);
 
-		$method = new ReflectionMethod( $this->export, 'stream_csv' );
-		$method->setAccessible( true );
-
-		ob_start();
-		$method->invoke( $this->export, $records );
-		$csv = ob_get_clean();
+		$csv = $this->csv_of( $records );
 
 		// Strip the leading UTF-8 BOM before parsing so str_getcsv() sees a
 		// clean first field. $escape is passed explicitly (matching
@@ -2810,12 +2780,7 @@ class Test_Export extends WP_UnitTestCase {
 			),
 		);
 
-		$method = new ReflectionMethod( $this->export, 'stream_csv' );
-		$method->setAccessible( true );
-
-		ob_start();
-		$method->invoke( $this->export, $records );
-		$csv = ob_get_clean();
+		$csv = $this->csv_of( $records );
 
 		$this->assertStringContainsString( 'fine', $csv );
 	}
@@ -2844,65 +2809,541 @@ class Test_Export extends WP_UnitTestCase {
 		$this->create_post( 'saai_faq', 'Refund policy' );
 		$this->create_post( 'saai_kb', 'Setup guide' );
 
-		$request  = new WP_REST_Request( 'GET', '/saai-knowledge/v1/export' );
-		$response = $this->server->dispatch( $request );
+		$rows = array_column( $this->parse_csv( $this->download( 'csv' ) ), null, 'type' );
 
 		remove_filter( 'saai_export_record', $annotate );
 
-		$method = new ReflectionMethod( $this->export, 'stream_csv' );
-		$method->setAccessible( true );
-
-		ob_start();
-		$method->invoke( $this->export, $response->get_data()['records'] );
-		$csv = ob_get_clean();
-
-		// Unlike the hand-crafted single-line mock records in the other
-		// stream_csv() tests above, these are real export records — their
-		// content_markdown legitimately contains embedded newlines (a
-		// title heading, blank lines, body text), which fputcsv() quotes
-		// rather than splits. A naive explode( "\n", $csv ) would fragment
-		// that one quoted field's own newlines into extra, column-count-
-		// mismatched "rows" instead of parsing it as CSV; fgetcsv() on an
-		// in-memory stream respects the quoting the same way stream_csv()'s
-		// own writer produced it.
-		$rows   = array();
-		$stream = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream for CSV-parsing this test's captured output, not the filesystem.
-
-		fwrite( $stream, substr( $csv, 3 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- writing to the in-memory stream above; strips the leading UTF-8 BOM.
-		rewind( $stream );
-
-		while ( false !== ( $row = fgetcsv( $stream, 0, ',', '"', '' ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- the standard fgetcsv() read-until-EOF idiom.
-			$rows[] = $row;
-		}
-
-		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the in-memory stream opened above, not a filesystem handle.
-
-		$header = $rows[0];
-
-		$this->assertContains( 'product_id', $header );
-		$this->assertContains( 'product_categories', $header );
-
-		$product_id_index         = array_search( 'product_id', $header, true );
-		$product_categories_index = array_search( 'product_categories', $header, true );
-
-		$faq_row = null;
-		$kb_row  = null;
-
-		foreach ( array_slice( $rows, 1 ) as $row ) {
-			if ( 'faq' === $row[1] ) {
-				$faq_row = $row;
-			} elseif ( 'kb' === $row[1] ) {
-				$kb_row = $row;
-			}
-		}
-
-		$this->assertNotNull( $faq_row );
-		$this->assertNotNull( $kb_row );
-		$this->assertSame( '42', $faq_row[ $product_id_index ] );
-		$this->assertSame( 'Widgets; Gadgets', $faq_row[ $product_categories_index ] );
+		$this->assertSame( '42', $rows['faq']['product_id'] );
+		$this->assertSame( 'Widgets; Gadgets', $rows['faq']['product_categories'] );
 		// The KB record was never annotated by the filter — its extra
 		// columns must still exist, just empty.
-		$this->assertSame( '', $kb_row[ $product_id_index ] );
-		$this->assertSame( '', $kb_row[ $product_categories_index ] );
+		$this->assertSame( '', $rows['kb']['product_id'] );
+		$this->assertSame( '', $rows['kb']['product_categories'] );
+	}
+
+	/**
+	 * Calls one of the service's private methods.
+	 *
+	 * @param string $method  Method name.
+	 * @param mixed  ...$args Its arguments.
+	 * @return mixed
+	 */
+	private function call( string $method, ...$args ) {
+		$reflection = new ReflectionMethod( $this->export, $method );
+		$reflection->setAccessible( true );
+
+		return $reflection->invokeArgs( $this->export, $args );
+	}
+
+	/**
+	 * The body of the admin download, the way handle_download() (which ends
+	 * the process) puts it together.
+	 *
+	 * @param string   $format   'jsonl' or 'csv'.
+	 * @param int      $per_page Records per page.
+	 * @param int      $limit    The most records to write.
+	 * @param int|null $total    Set to the total the download reports.
+	 * @return string
+	 */
+	private function download( string $format, int $per_page = 200, int $limit = 5000, ?int &$total = null ): string {
+		$handle = fopen( 'php://temp', 'w+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- the same temporary stream as handle_download().
+		$result = $this->call( 'spool_download', $handle, $format, $limit, $per_page );
+
+		$this->assertIsArray( $result );
+
+		$total = $result['total_items'];
+
+		rewind( $handle );
+
+		ob_start();
+
+		if ( 'csv' === $format ) {
+			$this->call( 'stream_csv', $this->call( 'spooled_rows', $handle ), $result['extra_columns'] );
+		} else {
+			$this->call( 'stream_jsonl', $handle );
+		}
+
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * The CSV of records given as they are, without extra columns.
+	 *
+	 * @param array<int, array<string, mixed>> $records Records.
+	 * @return string
+	 */
+	private function csv_of( array $records ): string {
+		$rows = array();
+
+		foreach ( $records as $record ) {
+			$rows[] = $this->call( 'csv_row', $record );
+		}
+
+		ob_start();
+		$this->call( 'stream_csv', $rows, array() );
+
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * Parses a downloaded CSV into rows by column name. With fgetcsv(), not
+	 * line by line: a cell of a real record has line breaks in it.
+	 *
+	 * @param string $csv The CSV, with its BOM.
+	 * @return array<int, array<string, string>>
+	 */
+	private function parse_csv( string $csv ): array {
+		$this->assertStringStartsWith( "\xEF\xBB\xBF", $csv );
+
+		$stream = fopen( 'php://memory', 'r+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- an in-memory stream, not the filesystem.
+
+		fwrite( $stream, substr( $csv, 3 ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- writing to the in-memory stream above.
+		rewind( $stream );
+
+		$header = fgetcsv( $stream, 0, ',', '"', '' );
+		$rows   = array();
+
+		while ( false !== ( $row = fgetcsv( $stream, 0, ',', '"', '' ) ) ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- the standard fgetcsv() read-until-EOF idiom.
+			$rows[] = array_combine( $header, $row );
+		}
+
+		fclose( $stream ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closing the in-memory stream opened above.
+
+		return $rows;
+	}
+
+	/**
+	 * The post IDs in a downloaded JSONL file, in its order.
+	 *
+	 * @param string $jsonl The file.
+	 * @return int[]
+	 */
+	private function jsonl_ids( string $jsonl ): array {
+		$ids = array();
+
+		foreach ( explode( "\n", trim( $jsonl ) ) as $line ) {
+			$ids[] = json_decode( $line, true )['id'];
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * Creates posts of every type, each modified later than the one before.
+	 *
+	 * @param int $count How many.
+	 * @return int[] Post IDs, in the export's order.
+	 */
+	private function create_posts( int $count ): array {
+		$types = array( 'saai_faq', 'saai_kb', 'saai_glossary' );
+		$ids   = array();
+
+		for ( $i = 0; $i < $count; $i++ ) {
+			$id = $this->create_post(
+				$types[ $i % 3 ],
+				"Entry {$i}",
+				array( 'post_content' => "<!-- wp:heading --><h2>Part</h2><!-- /wp:heading --><!-- wp:paragraph --><p>\u{65E5}\u{672C}\u{8A9E}, \"{$i}\"</p><!-- /wp:paragraph -->" )
+			);
+			$this->set_modified( $id, '-' . ( $count - $i ) . ' days' );
+			$ids[] = $id;
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * The page size must not show in the file: read a page at a time, it is
+	 * the one a single query over everything gives (Issue #50).
+	 *
+	 * @dataProvider data_download_formats
+	 *
+	 * @param string $format 'jsonl' or 'csv'.
+	 */
+	public function test_download_is_the_same_whatever_the_page_size( string $format ) {
+		$ids   = $this->create_posts( 7 );
+		$whole = $this->download( $format );
+
+		// Fewer than everything, one short of it, exactly it, and a page
+		// that ends with the last post.
+		foreach ( array( 1, 2, 6, 7 ) as $per_page ) {
+			$this->assertSame( $whole, $this->download( $format, $per_page, 5000, $total ), "per_page {$per_page}" );
+			$this->assertSame( 7, $total );
+		}
+
+		$this->assertSame( $ids, 'csv' === $format ? array_map( 'intval', array_column( $this->parse_csv( $whole ), 'id' ) ) : $this->jsonl_ids( $whole ) );
+	}
+
+	/**
+	 * Data provider: the download's formats.
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function data_download_formats(): array {
+		return array(
+			'jsonl' => array( 'jsonl' ),
+			'csv'   => array( 'csv' ),
+		);
+	}
+
+	/**
+	 * The records themselves are the REST endpoint's.
+	 */
+	public function test_jsonl_download_has_the_records_of_the_rest_endpoint() {
+		$this->create_posts( 3 );
+
+		$lines = explode( "\n", trim( $this->download( 'jsonl', 2 ) ) );
+
+		$this->assertSame(
+			$this->export()->get_data()['records'],
+			array_map(
+				static function ( string $line ): array {
+					return json_decode( $line, true );
+				},
+				$lines
+			)
+		);
+	}
+
+	/**
+	 * A site without content gets an empty JSONL file, and a CSV file with
+	 * its header.
+	 */
+	public function test_download_without_content() {
+		$this->assertSame( '', $this->download( 'jsonl' ) );
+		$this->assertSame( "\xEF\xBB\xBFid,type,title,content_markdown,content_plain,categories,tags,url,updated_at\n", $this->download( 'csv' ) );
+	}
+
+	/**
+	 * A column can first turn up on any page (the paid add-on adds its keys
+	 * to linked content only), after rows of earlier pages were written. The
+	 * extra columns are sorted, not in the order they turned up in.
+	 */
+	public function test_csv_download_has_the_columns_that_first_appear_on_a_later_page() {
+		$ids      = $this->create_posts( 5 );
+		$annotate = static function ( array $record ) use ( $ids ): array {
+			if ( $ids[2] === $record['id'] ) {
+				$record['zeta'] = "line 1\nline 2";
+			}
+
+			if ( $ids[4] === $record['id'] ) {
+				$record['alpha'] = array( '=x', 'y' );
+			}
+
+			return $record;
+		};
+
+		add_filter( 'saai_export_record', $annotate );
+		$rows = $this->parse_csv( $this->download( 'csv', 2 ) );
+		remove_filter( 'saai_export_record', $annotate );
+
+		$this->assertSame( array( 'updated_at', 'alpha', 'zeta' ), array_slice( array_keys( $rows[0] ), -3 ) );
+		// With the formula guard every other cell has.
+		$this->assertSame( array( '', '', '', '', "'=x; y" ), array_column( $rows, 'alpha' ) );
+		$this->assertSame( array( '', '', "line 1\nline 2", '', '' ), array_column( $rows, 'zeta' ) );
+	}
+
+	/**
+	 * A post updated while the file is being built moves to the end of the
+	 * order: it must not push an unread post out of the file, nor be in it
+	 * twice.
+	 *
+	 * @dataProvider data_download_formats
+	 *
+	 * @param string $format 'jsonl' or 'csv'.
+	 */
+	public function test_download_has_each_post_once_when_one_is_updated_meanwhile( string $format ) {
+		$ids    = $this->create_posts( 6 );
+		$update = static function ( array $record ) use ( $ids ): array {
+			// While the second page is built: one post already written, and
+			// one not read yet.
+			if ( $ids[2] === $record['id'] ) {
+				wp_update_post(
+					array(
+						'ID'         => $ids[0],
+						'post_title' => 'New title',
+					)
+				);
+				wp_update_post(
+					array(
+						'ID'         => $ids[4],
+						'post_title' => 'New title',
+					)
+				);
+			}
+
+			return $record;
+		};
+
+		add_filter( 'saai_export_record', $update );
+		$file = $this->download( $format, 2 );
+		remove_filter( 'saai_export_record', $update );
+
+		$this->assertSame(
+			array( $ids[0], $ids[1], $ids[2], $ids[3], $ids[5], $ids[4] ),
+			'csv' === $format ? array_map( 'intval', array_column( $this->parse_csv( $file ), 'id' ) ) : $this->jsonl_ids( $file )
+		);
+	}
+
+	/**
+	 * Posts modified in the same second (a bulk import) can be on different
+	 * pages.
+	 */
+	public function test_download_has_every_post_modified_in_the_same_second() {
+		$ids = $this->create_posts( 5 );
+
+		foreach ( $ids as $id ) {
+			$this->set_modified( $id, '2026-06-01T03:04:05Z' );
+		}
+
+		$this->assertSame( $ids, $this->jsonl_ids( $this->download( 'jsonl', 2 ) ) );
+	}
+
+	/**
+	 * What counts as the same post is the post, not the record's `id`: a
+	 * saai_export_record callback may have replaced that.
+	 */
+	public function test_download_keeps_posts_whose_record_has_the_same_id() {
+		$this->create_posts( 3 );
+
+		$replace = static function ( array $record ): array {
+			$record['id'] = 'same';
+
+			return $record;
+		};
+
+		add_filter( 'saai_export_record', $replace );
+		$file = $this->download( 'jsonl', 2 );
+		remove_filter( 'saai_export_record', $replace );
+
+		$this->assertSame( array( 'same', 'same', 'same' ), $this->jsonl_ids( $file ) );
+	}
+
+	/**
+	 * The limit holds inside a page and at the end of one, and the total is
+	 * of everything there is: handle_download() tells from it that the file
+	 * is not complete.
+	 */
+	public function test_download_stops_at_its_limit() {
+		$ids = $this->create_posts( 6 );
+
+		foreach ( array( 3, 4 ) as $limit ) {
+			$this->assertSame( array_slice( $ids, 0, $limit ), $this->jsonl_ids( $this->download( 'jsonl', 2, $limit, $total ) ) );
+			$this->assertSame( 6, $total );
+		}
+	}
+
+	/**
+	 * A page past the limit isn't read.
+	 */
+	public function test_download_reads_no_page_past_its_limit() {
+		$this->create_posts( 6 );
+
+		$queries = $this->count_export_queries(
+			function (): void {
+				$this->download( 'jsonl', 2, 4 );
+			}
+		);
+
+		$this->assertSame( 2, $queries );
+	}
+
+	/**
+	 * Counts the export queries a callback runs, and fails if it reads the
+	 * export log.
+	 *
+	 * @param callable $callback What to run.
+	 * @return int
+	 */
+	private function count_export_queries( callable $callback ): int {
+		$queries = 0;
+		$log     = 0;
+		$count   = static function ( string $sql ) use ( &$queries, &$log ): string {
+			$queries += (int) str_contains( $sql, 'post_modified_gmt ASC' );
+			$log     += (int) str_contains( $sql, Export_Log::table_name() );
+
+			return $sql;
+		};
+
+		add_filter( 'query', $count );
+
+		try {
+			$callback();
+		} finally {
+			remove_filter( 'query', $count );
+		}
+
+		$this->assertSame( 0, $log, 'The download must not read the export log.' );
+
+		return $queries;
+	}
+
+	/**
+	 * The download is every post once, so what entered the export meanwhile
+	 * is not looked up: the log not being readable must not cost the file,
+	 * after all of its pages were built.
+	 */
+	public function test_download_does_not_read_the_export_log() {
+		$this->create_posts( 5 );
+
+		$queries = $this->count_export_queries(
+			function (): void {
+				$this->download( 'jsonl', 2 );
+			}
+		);
+
+		$this->assertSame( 3, $queries );
+	}
+
+	/**
+	 * A failure on a later page is an error, not a file that ends early.
+	 */
+	public function test_download_fails_when_a_later_page_fails() {
+		global $wpdb;
+
+		$this->create_posts( 5 );
+
+		$pages = 0;
+		$break = static function ( string $sql ) use ( &$pages ): string {
+			if ( ! str_contains( $sql, 'post_modified_gmt ASC' ) ) {
+				return $sql;
+			}
+
+			++$pages;
+
+			return 3 === $pages ? 'SELECT broken FROM' : $sql;
+		};
+
+		$handle     = fopen( 'php://temp', 'w+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a temporary stream, not the filesystem.
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+		$result = $this->call( 'spool_download', $handle, 'jsonl', 5000, 2 );
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'saai_export_query_failed', $result->get_error_code() );
+		$this->assertSame( 3, $pages );
+	}
+
+	/**
+	 * Another plugin rewriting the finished SQL can take the position out of
+	 * it, so that every page is the first one. That must end, as an error.
+	 */
+	public function test_download_ends_when_the_query_does_not_advance() {
+		$this->create_posts( 5 );
+
+		$pages = 0;
+		$strip = static function ( string $sql ) use ( &$pages ): string {
+			if ( ! str_contains( $sql, 'post_modified_gmt ASC' ) ) {
+				return $sql;
+			}
+
+			// Ends the test when the download doesn't end.
+			if ( ++$pages > 10 ) {
+				throw new RuntimeException( 'The download does not end.' );
+			}
+
+			return (string) preg_replace( '/ AND \( \S+post_modified_gmt > .*?\) \)/s', '', $sql );
+		};
+
+		$handle = fopen( 'php://temp', 'w+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a temporary stream, not the filesystem.
+		add_filter( 'query', $strip );
+
+		try {
+			$result = $this->call( 'spool_download', $handle, 'jsonl', 5000, 2 );
+		} finally {
+			remove_filter( 'query', $strip );
+		}
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'saai_export_query_failed', $result->get_error_code() );
+	}
+
+	/**
+	 * A record that could not be written (a full disk) is an error, not a
+	 * record missing from the file.
+	 *
+	 * @dataProvider data_download_formats
+	 *
+	 * @param string $format 'jsonl' or 'csv'.
+	 */
+	public function test_download_fails_when_it_cannot_be_written( string $format ) {
+		$this->create_posts( 1 );
+
+		$handle = fopen( 'php://memory', 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- a stream that takes no writes.
+		$result = $this->call( 'spool_download', $handle, $format );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'saai_export_spool_failed', $result->get_error_code() );
+	}
+
+	/**
+	 * A server's or plugin's output buffer must not get the whole file at
+	 * once: it would be in memory after all.
+	 */
+	public function test_jsonl_download_is_sent_in_small_parts() {
+		$line   = str_repeat( 'x', 999 ) . "\n";
+		$handle = fopen( 'php://temp', 'w+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- the same temporary stream as handle_download().
+
+		// Past the 2 MB that php://temp keeps in memory.
+		for ( $i = 0; $i < 3000; $i++ ) {
+			fwrite( $handle, $line ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- the stream above.
+		}
+
+		rewind( $handle );
+
+		$largest = 0;
+		$total   = 0;
+
+		ob_start(
+			static function ( string $part ) use ( &$largest, &$total ): string {
+				$largest = max( $largest, strlen( $part ) );
+				$total  += strlen( $part );
+
+				return '';
+			},
+			4096
+		);
+		$this->call( 'stream_jsonl', $handle );
+		ob_end_clean();
+
+		$this->assertSame( 3000000, $total );
+		$this->assertLessThanOrEqual( 65536, $largest );
+	}
+
+	/**
+	 * Paging alone would not bound the memory: every post read, with its
+	 * meta and terms, would stay in the object cache.
+	 */
+	public function test_download_lets_go_of_the_posts_of_each_page() {
+		$ids    = $this->create_posts( 6 );
+		$cached = array();
+		$watch  = static function ( array $record ) use ( $ids, &$cached ): array {
+			$cached[ $record['id'] ] = count(
+				array_filter(
+					$ids,
+					static function ( int $id ): bool {
+						return false !== wp_cache_get( $id, 'posts' );
+					}
+				)
+			);
+
+			return $record;
+		};
+
+		wp_cache_flush();
+		// As in admin-post.php. Elsewhere the auto-linker reads the terms.
+		set_current_screen( 'dashboard' );
+		add_filter( 'saai_export_record', $watch );
+		$this->download( 'jsonl', 2 );
+		remove_filter( 'saai_export_record', $watch );
+
+		// The page's own two, and the row after it that tells there is more.
+		$this->assertSame( array_combine( $ids, array( 2, 2, 3, 3, 2, 2 ) ), $cached );
+		$this->assertFalse( wp_cache_get( $ids[5], 'posts' ) );
+
+		$memo = new ReflectionProperty( \SAAI\Knowledge\Heading_Anchors::class, 'memo' );
+		$memo->setAccessible( true );
+		$this->assertSame( array(), $memo->getValue() );
 	}
 }
