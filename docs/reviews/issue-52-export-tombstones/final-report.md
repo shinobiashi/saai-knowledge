@@ -50,6 +50,8 @@
 | 36d67ec | docs: say when a single page of the export reads the log |
 | dd7f9a4 | docs: record the Copilot finding on the design sentence and its fix |
 | d3d1207 | fix: stop the export log before a missing table is created |
+| 2b37c35 | docs: record the Copilot finding on a retried install and its fix |
+| 84640ec | docs: say why a restart of the export log cannot leave a wrong row |
 
 ### 計画から変えた点
 
@@ -88,10 +90,11 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 | fix | 13fa021 | —（再依頼なし） | — | 1（G1-1） | 0 | 最終報告の後、ユーザーの判断で修正（d38329f） |
 | 自動 | e15ef47 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A1-1） | 1 | 0 | 「Changes recommended」。設計ドキュメントの 1 文を修正 |
 | 自動 | dd7f9a4 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A2-1） | 1 | 0 | 「Changes recommended」。書かれた経路は再現せず、隣の経路で再現したので修正 |
+| 自動 | 2b37c35 | Copilot（依頼なし。push への自動レビュー、Review effort: Lite） | 1（A3-1） | 0 | 1 | 「Changes recommended」。割り込みを再現して確かめ、害は無いと判断して保留（ユーザー判断） |
 
 - **Codex が見たのは 9ffa539 まで**。G1 で収束したので、以後は依頼していない。0cdf429（テストと設計の追記）・5d2f07e（G2-1 の修正）・8755194（G3-1 の修正）・d38329f（G1-1 の修正）・c89e3c1（独立レビューへの対応）・b05b643（`updated_at` の書式）は Codex のレビューを受けていない
 - **Copilot が依頼に応えて見たのは 0f27789 まで。その後は push への自動レビュー**: 5d2f07e は G3 のレビュー 2 本（0f27789）が、8755194 は push への自動レビュー 1 本（e7b59ac、2026-12-23 21:06 UTC）が対象にした。最後の 1 本は新規指摘なし。見出しは「Needs a closer look」で、理由は下の「未確認」の 2 点（マルチサイトでのサイトの削除、永続オブジェクトキャッシュ）。最終報告の push（13fa021）への自動レビューも新規指摘なしで、開いている指摘として G1-1 だけを挙げていた。その G1-1 は d38329f で修正し、未解決のスレッドは無い
-- **d38329f（G1-1 の修正）以降のコミットは、Codex は見ていない。Copilot は push への自動レビューだけ**: `fix` では再依頼しない。自動レビューは、d38329f の push ではクォータ不足でレビューなし、c89e3c1・8219ab9 の push には届かず、e15ef47 と dd7f9a4 の push に 1 本ずつ届いた（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490359576>、<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490600309>）。どちらも Review effort が Lite で、新規指摘が 1 件ずつ（A1-1・A2-1。下の表）。**2 本続けて新規指摘が出ているので、収束はしていない**。d38329f・c89e3c1・b05b643 の変更をどこまで見たかは、レビューからは分からない。b05b643（公開済みの項目の書式を変える）と d3d1207（A2-1 の修正）は、独立レビューも受けていない（確認ゲートでそう伝えた）。d3d1207 の push への自動レビューは、この記録の後に届く（PR 本文と PR のコメントに書く）
+- **d38329f（G1-1 の修正）以降のコミットは、Codex は見ていない。Copilot は push への自動レビューだけ**: `fix` では再依頼しない（Copilot への依頼は G3 で上限の 3 回に達している）。自動レビューは、d38329f の push ではクォータ不足でレビューなし、c89e3c1・8219ab9 の push には届かず、e15ef47・dd7f9a4・2b37c35 の push に 1 本ずつ届いた（<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490359576>、<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6490600309>、<https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6492345703>）。どれも Review effort が Lite で、新規指摘が 1 件ずつ（A1-1・A2-1・A3-1。下の表）。**3 本続けて新規指摘が出ているので、収束はしていない**。d38329f・c89e3c1・b05b643 の変更をどこまで見たかは、レビューからは分からない。b05b643（公開済みの項目の書式を変える）と d3d1207（A2-1 の修正）は、独立レビューも受けていない（確認ゲートでそう伝えた）。**この記録の push にも自動レビューが届く見込みで、届いた指摘は確かめて報告するだけにする**（返信・修正・追加の push はしない。Critical / High と判断したものだけ、修正するかを聞く。2026-12-24 のユーザー判断）。その結果は PR のコメントと PR 本文に書く（この記録には入らない）
 - **G3-1 の場所は推定**: スレッドが無く、レビュー本文の見出し 1 行（「保持期間の契約に反して古い削除 ID を無期限に公開し得る」）から、コードを読んで `Export_Log::removed()` と決めた。レビュー: <https://github.com/shinobiashi/saai-knowledge/pull/129#pullrequestreview-6486643494>
 
 ### 修正した指摘
@@ -106,7 +109,11 @@ R2 の残る 1 件（投稿の書き込みとフックの間でプロセスが�
 
 ### 修正しなかった指摘（PR 上で未解決のまま残してある）
 
-なし（G1-1 は `/dev-cycle fix G1-1` で修正し、上の表へ移した）。
+| ID | bot | 重大度 | 理由 | スレッド |
+| --- | --- | --- | --- | --- |
+| A3-1 | Copilot（自動レビュー） | Low（bot は「重大」） | 「履歴が動いているかの確認（`is_ready()`）と行の書き込みの間に、別のリクエストによる履歴の停止・やり直しが割り込むと、古い変更が新しい履歴に混ざり、誤った公開・撤回の通知が出る」という指摘。割り込みを再現する一時的なテスト（確認と読み取りの間で `install( true )` を走らせる）で確かめた: 行は新しい履歴に書かれるが、書かれるのは書き込む時点で保存されている投稿の状態と書き込み時刻なので正しく（G2-1 の仕組み）、削除の一覧とエクスポートは一致した。テストが再現したのは割り込みの順序の 1 つ。投稿の読み取りと書き込みの間に同じ投稿が再度変わる順序は backlog の G2-1 の (2)。行の日時が新しい開始日時の直前になる順序もあるが、その出入りは開始日時より前で、フル同期が運ぶ。bot の求める対策（世代を条件にした書き込み）は並行処理の設計変更で、害を確認できていないので入れない。`docs/DESIGN.md` §3.6 に理由を 1 文足し（84640ec）、backlog に送った（2026-12-24 のユーザー判断） | <https://github.com/shinobiashi/saai-knowledge/pull/129#discussion_r5043165335> |
+
+G1-1 は `/dev-cycle fix G1-1` で修正し、上の表へ移した。
 
 ## `fix G1-1` の独立レビュー（d38329f）
 
@@ -127,7 +134,7 @@ d38329f は、どちらの bot も見ていない（上の節）。そこで、�
 
 ## 品質ゲート
 
-- CI: green（dd7f9a4。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51503445022>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51503445000>）。d3d1207 とこの記録のコミットの CI は、push の後に確かめて PR 本文に書く
+- CI: green（2b37c35。PHP Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51528976493>、JS Quality <https://github.com/shinobiashi/saai-knowledge/actions/runs/51528976643>）。その後のコミット（84640ec とこの記録）は文書だけで、CI は push の後に確かめて PR 本文に書く
 - 品質チェック（d3d1207。最後にコードを変えたコミット）: PHPUnit 808 件（2889 assertions。履歴テーブルの無い DB からの実行を含む）、PHPCS 0 件、PHPStan No errors、配布 ZIP の Plugin Check はエラー・警告 0
 - 時刻に依る失敗が無いことの確認: エクスポートのテスト 170 件を、d38329f で 12 回、独立レビューへの対応の後に 8 回続けて流し、すべて green
 - ミューテーション: 対策を 1 つずつ外す 61 種をすべて検出（d3d1207。G1-1 の修正の 28 種 + それまでの 23 種 + 独立レビューの指摘を名指す 3 種 + `updated_at` の書式の 3 種 + A2-1 の 4 種〔テーブルが無いことを「やり直す」に数えない、有効化を数えない、テーブルに触る前に止めない、テーブルが無いときだけ後から止める〕）。A2-1 の最初の修正では 3 種が未検出になった（同じ結果になる 2 つの条件が並び、既存のテストがどちらで通っているかを区別できなくなった）。条件を 1 つのフラグにまとめ、開始日時を消すクエリが一度失敗する場合のテストを足して、すべて検出に戻した。IR-1 は、日時を外す場所を d38329f の位置へ戻すと、キャッシュの確認とフックの確認のどちらでも落ちることを確かめた
@@ -141,9 +148,9 @@ d38329f は、どちらの bot も見ていない（上の節）。そこで、�
 - 永続オブジェクトキャッシュ（Redis / Memcached）のあるサイト。止めた履歴がキャッシュの競合で「動いている」に戻ることがありえる（R2-L1）
 - 実際の WordPress.org の更新。`init` でテーブルを作る経路は、スキーマのオプションを消して確かめたが、1.0.5 からの更新そのものは流していない（1.1.0 のリリース前確認で）
 
-## backlog に送ったもの（`docs/review-backlog.md`、9 件、すべて Low）
+## backlog に送ったもの（`docs/review-backlog.md`、10 件、すべて Low）
 
-R1-L5・R1-L6・R1-X1・R1-X2、R2-L1・R2-L2・R2-L3、G2-1、G1-X1。G1-1 と R2-X1（`updated_at` の夏時間の 1 時間のずれ）は修正したので、backlog の行を解消にした。
+R1-L5・R1-L6・R1-X1・R1-X2、R2-L1・R2-L2・R2-L3、G2-1、G1-X1、A3-1。G1-1 と R2-X1（`updated_at` の夏時間の 1 時間のずれ）は修正したので、backlog の行を解消にした。
 
 G1-X1 は、G1-1 の修正の途中で見つけた範囲外の 1 件。大文字で書いたパス（`/EXPORT?format=jsonl`）では JSONL にならず JSON が返る（WordPress はパスの大文字・小文字を区別せずにルートを選ぶが、JSONL の出力はパスの文字列で判定している。main にもある 1.0 からの挙動）。
 
@@ -151,9 +158,10 @@ G2-1 は、同じ投稿への同時の保存で、履歴の行が投稿の状態
 
 ## 次にできること（人間の判断）
 
+- 保留にした A3-1 を直すなら `/dev-cycle fix A3-1`（スレッドは未解決のまま残してある）
 - 1.1.0 のリリース準備（`release-free` の `prep`）で、Upgrade Notice に次の 2 つを入れる: `updated_at` の末尾に `Z` が付くこと（固定の書式で読む利用側は直す）、更新したら利用側は 1 回フル同期すること。Upgrade Notice は `prep` で書く決まりなので、ここでは readme の Changelog にだけ書いた
 - Codex に G2・G3 の修正、G1-1 の修正（d38329f・c89e3c1）、`updated_at` の書式の変更（b05b643）、A2-1 の修正（d3d1207）も見せるなら、PR に `@codex review` を投稿する（このサイクルでは依頼していない）
-- Copilot に通常のレビュー（Lite でないもの）を依頼するなら、`gh pr edit 129 --add-reviewer @copilot`（`fix` では再依頼していない。push への自動レビューは Lite で、直近 2 本とも新規指摘が 1 件ずつ出ている。次の push にも届く見込みで、どこまで追うかは人間が決める）
+- Copilot に通常のレビュー（Lite でないもの）を依頼するなら、`gh pr edit 129 --add-reviewer @copilot`（`fix` では再依頼していない。push への自動レビューは Lite で、直近 3 本とも新規指摘が 1 件ずつ出ている。次に届いた分は、確かめて報告するだけにした）
 - マージ（GitHub 上で人間が行う）→ マージ後は `/post-merge`
 - post-merge で `.claude/rules/` に足す候補:
   - テストケースが REST サーバーを抱えたままだと、全体のテストがメモリ上限に達する（`testing.md`）
