@@ -1710,6 +1710,48 @@ class Test_Export_Log extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The start could not be removed at first (as above), and then the rows
+	 * cannot be deleted either: the install ends there. The start is asked
+	 * for once more before the rows are touched, so that the next install
+	 * doesn't find a table and a start that look fine.
+	 */
+	public function test_a_start_that_stayed_at_first_is_removed_before_the_rows() {
+		global $wpdb;
+
+		$id = $this->create_post();
+
+		$this->insert_row( $id, self::gmt( -5 * DAY_IN_SECONDS ) );
+		update_option( Export_Log::SINCE_OPTION, self::gmt( -10 * DAY_IN_SECONDS ) );
+
+		$failed = 0;
+		$break  = static function ( string $sql ) use ( &$failed ): string {
+			if ( 0 === $failed && str_contains( $sql, 'SELECT autoload' ) && str_contains( $sql, Export_Log::SINCE_OPTION ) ) {
+				++$failed;
+
+				return 'BROKEN';
+			}
+
+			return 0 === stripos( $sql, 'DELETE FROM `' . Export_Log::table_name() . '`' ) ? 'DELETE FROM' : $sql;
+		};
+
+		$suppressed = $wpdb->suppress_errors( true );
+		add_filter( 'query', $break );
+
+		try {
+			$installed = $this->log->install( true );
+		} finally {
+			remove_filter( 'query', $break );
+			$wpdb->suppress_errors( $suppressed );
+		}
+
+		$this->assertSame( 1, $failed );
+		$this->assertFalse( $installed );
+		$this->assertNotNull( $this->row( $id ) );
+		$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+		$this->assertFalse( $this->log->is_ready() );
+	}
+
+	/**
 	 * A table that had to be created has no history, whatever start the
 	 * options still hold (a site moved without its custom tables, with the
 	 * schema option lost on the way). The old start goes before anything
@@ -1815,6 +1857,95 @@ class Test_Export_Log extends WP_UnitTestCase {
 
 				$this->assertTrue( $this->log->is_ready() );
 				$this->assertTrue( $this->table_exists() );
+			}
+		);
+	}
+
+	/**
+	 * The install that succeeds after one that could not create the table
+	 * starts the log over, whatever start the options still hold: the table
+	 * is new, and nothing was recorded while there was none.
+	 */
+	public function test_an_install_that_succeeds_after_a_failed_one_starts_the_log_over() {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$this->without_the_table(
+			function () {
+				delete_option( Export_Log::SCHEMA_OPTION );
+
+				$break = static function ( string $sql ): string {
+					return str_contains( $sql, 'CREATE' ) && str_contains( $sql, Export_Log::TABLE ) ? 'CREATE TABLE' : $sql;
+				};
+
+				add_filter( 'query', $break, PHP_INT_MAX );
+
+				try {
+					$this->log->maybe_install();
+				} finally {
+					remove_filter( 'query', $break, PHP_INT_MAX );
+				}
+
+				$this->assertFalse( $this->table_exists() );
+				$this->assertStringStartsWith( 'retry:', get_option( Export_Log::SCHEMA_OPTION ) );
+
+				update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() - 1 ) );
+				$this->log->maybe_install();
+
+				$this->assertTrue( $this->log->is_ready() );
+				$this->assertTrue( $this->table_exists() );
+				$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
+			}
+		);
+	}
+
+	/**
+	 * The table is created, but the install ends right after (here: the
+	 * check that follows fails once, as on a connection lost after CREATE;
+	 * a request cut short there leaves the same). The next install finds a
+	 * table that exists: the old start must be gone by then, or the log
+	 * goes on as complete from before the table was there.
+	 */
+	public function test_a_table_created_by_an_install_that_then_ended_starts_the_log_over() {
+		update_option( Export_Log::SINCE_OPTION, '2026-01-01 00:00:00' );
+
+		$this->without_the_table(
+			function () {
+				delete_option( Export_Log::SCHEMA_OPTION );
+
+				$created = false;
+				$broken  = false;
+				$break   = static function ( string $sql ) use ( &$created, &$broken ): string {
+					if ( str_contains( $sql, 'CREATE' ) && str_contains( $sql, Export_Log::TABLE ) ) {
+						$created = true;
+						return $sql;
+					}
+
+					if ( $created && ! $broken && 0 === stripos( $sql, 'DESCRIBE' ) && str_contains( $sql, Export_Log::TABLE ) ) {
+						$broken = true;
+						return 'DESCRIBE';
+					}
+
+					return $sql;
+				};
+
+				add_filter( 'query', $break, PHP_INT_MAX );
+
+				try {
+					$this->log->maybe_install();
+				} finally {
+					remove_filter( 'query', $break, PHP_INT_MAX );
+				}
+
+				$this->assertTrue( $broken );
+				$this->assertTrue( $this->table_exists() );
+				$this->assertStringStartsWith( 'retry:', get_option( Export_Log::SCHEMA_OPTION ) );
+				$this->assertFalse( get_option( Export_Log::SINCE_OPTION ) );
+
+				update_option( Export_Log::SCHEMA_OPTION, 'retry:' . ( time() - 1 ) );
+				$this->log->maybe_install();
+
+				$this->assertTrue( $this->log->is_ready() );
+				$this->assertEqualsWithDelta( time(), strtotime( get_option( Export_Log::SINCE_OPTION ) . ' UTC' ), 5 );
 			}
 		);
 	}

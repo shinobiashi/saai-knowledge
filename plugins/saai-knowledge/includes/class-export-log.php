@@ -197,9 +197,9 @@ final class Export_Log {
 	 * The log starts over, from now, whenever changes may have gone
 	 * unrecorded before: the table didn't exist, the plugin was inactive
 	 * ($restart, from the activation hook), or the log was stopped — see
-	 * stop() — because a row was not written. An install that fails doesn't
-	 * stop the log by itself: if nothing changes until one succeeds, the
-	 * log is still complete.
+	 * stop() — because a row was not written. An install that fails on a
+	 * table that is there doesn't stop the log by itself: if nothing changes
+	 * until one succeeds, the log is still complete.
 	 *
 	 * Starting over also empties the table. A row from before can be wrong
 	 * — a post trashed, then published again unrecorded, still has its
@@ -211,13 +211,18 @@ final class Export_Log {
 	 * @return bool Whether the table is installed and, if it had to, the log has started over.
 	 */
 	public function install( bool $restart = false ): bool {
-		if ( $restart ) {
-			// Before the table is touched: a restart that fails there is
-			// then finished by the next request's install.
+		// A table that is not there has no history, whatever the options say.
+		$starts_over = $restart || ! $this->table_exists();
+
+		if ( $starts_over ) {
+			// Before the table is touched: an install that ends after this
+			// — a restart that fails there, a table created by a request
+			// that is then cut short — is finished by the next one. With
+			// the old start kept, that one would find a table that exists
+			// and a start that looks fine, and go on from a log that has
+			// no rows for the time in between.
 			$this->stop();
 		}
-
-		$existed = $this->table_exists();
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -228,12 +233,12 @@ final class Export_Log {
 			return false;
 		}
 
-		// $restart again, although the start should be gone by now: stop()
-		// cannot tell when its own query failed (delete_option() takes that
-		// for "no such option"), and the new start below then overwrites
-		// the old one. A table that is new has no history either, whatever
-		// the option says.
-		if ( $restart || ! $existed || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
+		// $starts_over again, although the start should be gone by now:
+		// stop() cannot tell when its own query failed (delete_option()
+		// takes that for "no such option"). It is tried once more, before
+		// the rows are touched, and the new start below overwrites the old
+		// one.
+		if ( $starts_over || ! self::is_datetime( get_option( self::SINCE_OPTION ) ) ) {
 			$this->stop();
 
 			if ( ! $this->delete_rows() ) {
