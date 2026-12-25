@@ -197,7 +197,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 	 *
 	 * Plugin::boot() has already registered its own Llms_Index instance
 	 * whose save_post_saai_kb hook calls flush_cache() automatically (both
-	 * instances share the same CACHE_KEY constant), so this test calls
+	 * instances share the same cache), so this test calls
 	 * flush_cache() directly rather than relying on that hook — the
 	 * production-hook path is exercised implicitly by every other test in
 	 * this file that creates a saai_kb post after warming the cache.
@@ -252,7 +252,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 	 * after a slug change (Codex review).
 	 */
 	public function test_maybe_flush_cache_on_slug_change_flushes_only_on_a_real_slug_change() {
-		$this->index->build_index_cached();
+		$generation = get_option( 'saai_llms_index_generation' );
 
 		$this->index->maybe_flush_cache_on_slug_change(
 			array(
@@ -264,13 +264,13 @@ class Test_Llms_Index extends WP_UnitTestCase {
 				'autolink_max_links' => 5,
 			)
 		);
-		$this->assertIsString( get_transient( 'saai_llms_index' ), 'An unrelated field change must not flush the cache.' );
+		$this->assertSame( $generation, get_option( 'saai_llms_index_generation' ), 'An unrelated field change must not flush the cache.' );
 
 		$this->index->maybe_flush_cache_on_slug_change(
 			array( 'slug_kb' => 'kb' ),
 			array( 'slug_kb' => 'articles' )
 		);
-		$this->assertFalse( get_transient( 'saai_llms_index' ), 'A slug_kb change must flush the cache.' );
+		$this->assertNotSame( $generation, get_option( 'saai_llms_index_generation' ), 'A slug_kb change must flush the cache.' );
 	}
 
 	/**

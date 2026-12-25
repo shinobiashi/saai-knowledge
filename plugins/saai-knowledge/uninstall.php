@@ -91,6 +91,10 @@ foreach (
 		'saai_knowledge_version',
 		'saai_export_log_schema',
 		'saai_export_log_since',
+		// One for each Locale_Cache (Llms_Index, Glossary_Index, Sidebar_Tree).
+		'saai_llms_index_generation',
+		'saai_glossary_index_generation',
+		'saai_kb_sidebar_tree_generation',
 	) as $saai_uninstall_option
 ) {
 	delete_option( $saai_uninstall_option );
