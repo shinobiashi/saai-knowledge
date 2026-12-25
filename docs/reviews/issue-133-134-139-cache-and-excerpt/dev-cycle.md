@@ -5,10 +5,10 @@
 - モード: auto-commit（確認ゲートなし）・同時依頼
 - タスク: Issue #133・#134・#139（無料版 1.1.1）。同じ型の `Sidebar_Tree` も含める（ユーザー判断）
 - 開始: 2026-12-26
-- PR: 未作成
-- 現在のステップ: 4（push と PR 作成）
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- PR: #141 <https://github.com/shinobiashi/saai-knowledge/pull/141>
+- 現在のステップ: 6（G2 の依頼。Copilot だけ）
+- Copilot: 依頼 1 回 / 未収束
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## 確かめたこと
 
@@ -28,3 +28,5 @@
 | 2026-12-26 | 1 | 計画承認 |
 | 2026-12-26 | 2 | 実装コミット 4 件。PHPCS・PHPStan・PHPUnit 854 件・ビルドが green |
 | 2026-12-26 | 3 | review-loop: R1 で Medium 1 件（3410e81 で修正）、R2 で APPROVE。Low 3 件を backlog へ |
+| 2026-12-26 | 4 | push（23efbb1）、PR #141。CI green |
+| 2026-12-26 | 7 | G1: Codex 収束。Copilot 1 件は誤検知（修正なし） |
