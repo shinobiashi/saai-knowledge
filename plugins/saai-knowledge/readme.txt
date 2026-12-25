@@ -92,6 +92,14 @@ Yes. FAQ answers and other collapsible content are always present in the page's 
 
 Yes. A single "Markdown & llms.txt" setting controls the `?format=markdown` output, the llms.txt index, and the SEO-plugin description integration together. The REST export endpoint and the admin-side JSONL/CSV download aren't affected by this setting — the REST endpoint only ever returns already-public content, and the admin download requires the same capability as the rest of Settings.
 
+= Does it work with membership plugins that hide content? =
+
+Partly. Many membership and age-check plugins replace the text of a restricted post when WordPress displays it (with the `the_content` filter). Three parts of this plugin read the stored text instead, so they don't follow that restriction:
+
+* **Glossary terms**: a term with no manual excerpt shows the beginning of its definition in tooltips and in the structured data (JSON-LD) of its page. Fill in the term's Excerpt field with text that anyone may read, and that is used instead. Developers can also change or empty the text with the `saai_autolink_dictionary` (tooltips) and `saai_structured_data` (JSON-LD) filters.
+* **FAQ lists**: a list shows the full answers of its FAQs, also in its structured data. Leave restricted FAQs out of the list: set a WordPress password on them, or exclude them with the `saai_faq_query_args` filter.
+* **Table of contents**: it lists the headings of the article. Developers can change or empty it with the `saai_kb_toc_items` filter.
+
 = Does this include a WooCommerce integration? =
 
 SAAI Knowledge for WooCommerce, a companion add-on that links FAQ/KB/Glossary content to products and product categories and displays it on product pages, is planned as a separately sold, optional purchase — it isn't available yet and is not required to use this plugin.
