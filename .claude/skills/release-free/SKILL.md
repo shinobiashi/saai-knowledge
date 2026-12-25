@@ -93,7 +93,6 @@ main が最後のタグより先に進んでいれば `prep`）。
    - 依存している WooCommerce の関数（`.claude/rules/woocommerce.md`）が最新版にも残っているかを見る
 4. **テスト**: `composer verify`（lint・PHPStan・PHPUnit）。PHPUnit は tests サイトの DB を作り直すが、
    有効化・テーマ・パーマリンクは `pretest:e2e` が戻す（`.claude/rules/testing.md`）ので、続けて `npm run test:e2e` を流す
-
 5. **配布 ZIP**: `"$R" zip`。Plugin Check はエラー 0 が条件。警告は 1 件ずつ判断する
 6. **翻訳**: `"$R" strings`。翻訳文字列が増えていれば、言語パックが追いつくまで英語で出ることを報告に書く
 7. **readme.txt**:

@@ -13,7 +13,9 @@
 # site's DB via the WP core test bootstrap, which resets all of the above
 # (.claude/rules/testing.md), so E2E needs them restored if it runs after
 # PHPUnit. On a site that is already set up every step is a harmless no-op,
-# so running this unconditionally from both callers is safe.
+# so running this unconditionally from both callers is safe. The plugins are
+# always switched back on, on the dev site too, even if one was deactivated by
+# hand.
 #
 # WooCommerce goes first, in a command of its own: the add-on can't be
 # activated without it (its "Requires Plugins" header). After `composer test`
