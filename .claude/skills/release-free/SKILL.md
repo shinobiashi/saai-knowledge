@@ -91,15 +91,8 @@ main が最後のタグより先に進んでいれば `prep`）。
      `outdated_tested_upto_header` を**エラー**にするので（1.0.4）、上げないと手順 5 のエラー 0 を満たせない。
      有料版を変えるなら、本体ヘッダー・readme・`SAAI_WOO_MIN_WC_VERSION` を揃え、有料版の ZIP を組んで `bin/verify-woo-zip.sh` で確かめる
    - 依存している WooCommerce の関数（`.claude/rules/woocommerce.md`）が最新版にも残っているかを見る
-4. **テスト**: `composer verify`（lint・PHPStan・PHPUnit）。PHPUnit は tests サイトの DB を作り直すので、
-   E2E の前に有効化・テーマ・パーマリンクを戻す（`.claude/rules/testing.md`）:
-
-   ```sh
-   npx wp-env run tests-cli wp --context=cli plugin activate woocommerce saai-knowledge saai-knowledge-for-woocommerce
-   npx wp-env run tests-cli wp --context=cli theme activate twentytwentyfive
-   bash bin/wp-env-configure-permalinks.sh
-   npm run test:e2e
-   ```
+4. **テスト**: `composer verify`（lint・PHPStan・PHPUnit）。PHPUnit は tests サイトの DB を作り直すが、
+   有効化・テーマ・パーマリンクは `pretest:e2e` が戻す（`.claude/rules/testing.md`）ので、続けて `npm run test:e2e` を流す
 
 5. **配布 ZIP**: `"$R" zip`。Plugin Check はエラー 0 が条件。警告は 1 件ずつ判断する
 6. **翻訳**: `"$R" strings`。翻訳文字列が増えていれば、言語パックが追いつくまで英語で出ることを報告に書く
