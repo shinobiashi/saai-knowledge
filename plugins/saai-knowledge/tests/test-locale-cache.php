@@ -105,6 +105,41 @@ class Test_Locale_Cache extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A REST or admin request (the editor's block preview) has no language of
+	 * its own, so what it builds must not reach the front end, and it doesn't
+	 * get a visitor's list either.
+	 */
+	public function test_rest_and_admin_requests_leave_the_cache_alone() {
+		$cache   = new Locale_Cache( 'saai_test_list', HOUR_IN_SECONDS );
+		$preview = static fn() => 'every language';
+		$front   = static fn() => 'one language';
+
+		foreach ( array( 'rest', 'admin' ) as $context ) {
+			$cache->flush();
+
+			$in_context = static function () use ( $cache, $preview, $context ) {
+				if ( 'admin' === $context ) {
+					set_current_screen( 'edit-post' );
+				} else {
+					add_filter( 'wp_is_rest_endpoint', '__return_true' );
+				}
+
+				try {
+					return $cache->remember( $preview );
+				} finally {
+					remove_filter( 'wp_is_rest_endpoint', '__return_true' );
+					unset( $GLOBALS['current_screen'] );
+				}
+			};
+
+			$this->assertSame( 'every language', $in_context(), "$context, nothing cached" );
+			$this->assertSame( 'one language', $cache->remember( $front ), "front end after $context" );
+			$this->assertSame( 'every language', $in_context(), "$context, front end cached" );
+			$this->assertSame( 'one language', $cache->remember( $preview ), "front end still cached after $context" );
+		}
+	}
+
+	/**
 	 * Two caches don't share values or generations.
 	 */
 	public function test_caches_are_independent() {

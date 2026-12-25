@@ -68,10 +68,20 @@ final class Locale_Cache {
 	 * list is being built, the entry carries the generation from before that
 	 * save and the next call builds it again.
 	 *
+	 * REST and admin requests neither read nor write the cache. The editor's
+	 * block previews come from there, and they don't say which language they
+	 * are for: Polylang then doesn't filter the queries, while get_locale()
+	 * still returns the site's default, so the preview's list of every
+	 * language would be saved as the default language's and shown to visitors.
+	 *
 	 * @param callable $build Builds the value. Called without arguments.
 	 * @return mixed
 	 */
 	public function remember( callable $build ) {
+		if ( is_admin() || wp_is_rest_endpoint() ) {
+			return $build();
+		}
+
 		$key        = $this->prefix . md5( get_locale() );
 		$generation = $this->generation();
 		$cached     = get_transient( $key );
