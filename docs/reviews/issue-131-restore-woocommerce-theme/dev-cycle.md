@@ -5,7 +5,7 @@
 - タスク: Issue #131（1.1.0）— `composer test` の後でも `npm run test:e2e` が手作業なしで通るようにする
 - 開始: 2026-12-25
 - PR: 未作成
-- 現在のステップ: 3（review-loop）
+- 現在のステップ: 4（push・PR 作成）
 - モード: `auto-commit`（確認ゲートなし。ラウンド報告のみ）、Codex は `--request-codex`
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
@@ -19,3 +19,4 @@
 | 2026-12-25 | 2 | 再現: `composer test` の直後に今のスクリプトは exit 1。テーマの一覧は空の出力・exit 0（`stylesheet` は `default`）。直した後も `_wc_activation_redirect` が残り 20 秒で残っていたので、消す手順を足した |
 | 2026-12-25 | 2 | 確認: dev を storefront にして `composer test`（831 件）→ `npm run test:e2e` を手作業なしで実行し 32 passed、dev は storefront のまま（後で twentytwentyfive に戻した）。一覧のコマンドが失敗したとき（`wp` を偽物に差し替え）は、テーマを変えずに exit 1。`npx wp-env start` は exit 0（正常な状態での再実行を兼ねる）。PHPCS・PHPStan green |
 | 2026-12-25 | 2 | transient の影響: 置いた直後の `post-new.php` は `admin.php?page=wc-admin` へ 302、2 回目は 200（curl）。今の E2E ではグローバルセットアップのログインが `/wp-admin/` へ進むときに消費する見込みで、消す手順が無くても落ちるとは確かめていない（それに頼らないための手順） |
+| 2026-12-25 | 3 | review-loop R1: **APPROVE**（Medium 以上なし。自己レビュー + 独立サブエージェント）。Low 3 件（R1-L1〜L3）はこの差分自身の記述なので 94b5e81 で修正。backlog 送りなし |
