@@ -120,6 +120,7 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 == Changelog ==
 
 = 1.1.1 =
+* Fixed: the Markdown version of a page (`?format=markdown`) that contains a synced pattern now has the pattern's current content. After the pattern was edited, crawlers and other clients that send no cookies could keep getting the old text for up to a day.
 
 = 1.1.0 =
 * Added: the RAG export REST endpoint can now be paged with a `cursor`. Each response has a `next_cursor` (with `format=jsonl`, the `X-SAAI-Next-Cursor` header): pass it back as `cursor` for the next page, until there is none. With `page`, content that was updated while a sync was running could make the next page skip an item that hadn't been exported yet, and incremental sync didn't pick it up later either. `page` still works, but use `cursor` for any sync of more than one page. Content that becomes public while a sync by `cursor` is running (a scheduled post, for example) comes at the end of that sync, after everything else, so the last records of a sync are not in `updated_at` order and an item can come twice. For the next incremental sync, set `modified_after` to a few minutes before the time the previous one started, and de-duplicate by `id`.
