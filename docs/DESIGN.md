@@ -174,6 +174,10 @@ CPT 登録変更時のみ `flush_rewrite_rules()`（有効化時 + スラッグ�
 - **辞書はキャッシュ**: 公開中の用語一覧をオブジェクトキャッシュ／transient に保持し、用語の保存時に無効化。
 - **除外**: 見出し・`a`・`code`/`pre`・ショートコード出力・自身の用語ページ。HTML 操作は `preg_split` ベースの軽量トークナイザー（タグ/テキスト分割 + 除外要素の深度スタック）で行い、タグを壊さない。`WP_HTML_Tag_Processor` はテキストノード置換 API を持たないため不採用（詳細: DESIGN-AUTOLINK.md §4）。
 - ツールチップの中身は用語の excerpt（なければ本文冒頭の 55 単位。和文などは1文字、英文などは1語を1単位とし、サイトの言語によらない。DESIGN-AUTOLINK.md §2.2）。ホバー／タップで Interactivity API 表示、リンク先は用語ページ。
+- **既知の制約**（Issue #135）: 会員制プラグインなどが `the_content` で本文を差し替えても、次の出力は `post_content` を直接読むので反映されない。readme.txt の FAQ に、制約と回避方法を書いてある。
+  - 用語の抜粋（ツールチップと、用語ページの DefinedTerm の `description`）。手動の抜粋を入れるか、`saai_autolink_dictionary` / `saai_structured_data` で差し替える。ツールチップの辞書は全閲覧者で共有するキャッシュなので、作るときに `the_content` は通せない（作った閲覧者に見える本文が全員に配られる）。両方に効く専用のフィルターは 1.2.0 で足す（Issue #138）
+  - FAQ 一覧の回答（表示と FAQPage）。別の本文の描画中に呼ばれるため、`the_content` を通さない設計（`Faq_List::render_answer()`）。パスワード保護の FAQ は一覧に出ない。`saai_faq_query_args` でも除ける
+  - KB の目次の見出し。`saai_kb_toc_items` で差し替える
 - 設定で対象 post type（既定: post, page, saai_kb, saai_faq）・最大リンク数を制御。投稿単位で `saai_no_autolink` により無効化可。
 - 辞書取得に `saai_autolink_dictionary` フィルターを用意 → **有料版がここに商品コンテキストを注入**する。
 
