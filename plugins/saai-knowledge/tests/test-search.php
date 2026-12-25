@@ -229,6 +229,69 @@ class Test_Search extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A plugin that restricts only some posts asks which one it is filtering
+	 * with get_the_ID() or get_post(), so the result has to be the current
+	 * post while its excerpt is built (Issue #139). Each result gets its own
+	 * answer, and a manual excerpt is returned as before.
+	 */
+	public function test_results_excerpt_honors_restrictions_that_read_the_current_post() {
+		$restricted = $this->create_post(
+			'saai_faq',
+			'Widget restricted',
+			array(
+				'post_content' => 'Widget secret details.',
+				'post_excerpt' => '',
+			)
+		);
+		$open       = $this->create_post(
+			'saai_kb',
+			'Widget open',
+			array(
+				'post_content' => 'Widget public details.',
+				'post_excerpt' => '',
+			)
+		);
+		$manual     = $this->create_post(
+			'saai_faq',
+			'Widget manual',
+			array(
+				'post_content' => 'Widget secret manual body.',
+				'post_excerpt' => 'Widget manual excerpt.',
+			)
+		);
+
+		add_filter(
+			'the_content',
+			static function ( $content ) use ( $restricted, $manual ) {
+				$post = get_post();
+
+				return $post instanceof WP_Post && in_array( get_the_ID(), array( $restricted, $manual ), true ) ? 'Members only.' : $content;
+			}
+		);
+
+		unset( $GLOBALS['post'] );
+		$excerpts = wp_list_pluck( $this->search->results( 'Widget', array( 'faq', 'kb' ), 10 ), 'excerpt', 'id' );
+
+		$this->assertSame( 'Members only.', trim( $excerpts[ $restricted ] ) );
+		$this->assertSame( 'Widget public details.', trim( $excerpts[ $open ] ) );
+		$this->assertSame( 'Widget manual excerpt.', $excerpts[ $manual ] );
+		$this->assertNull( $GLOBALS['post'] ?? null );
+	}
+
+	/**
+	 * A `get_the_excerpt` callback that returns something other than a string
+	 * doesn't turn the response into a fatal error.
+	 */
+	public function test_results_excerpt_tolerates_a_non_string_excerpt_filter() {
+		$this->create_post( 'saai_faq', 'Widget' );
+		add_filter( 'get_the_excerpt', '__return_null', PHP_INT_MAX );
+
+		$results = $this->search->results( 'Widget', array( 'faq' ), 10 );
+
+		$this->assertSame( '', $results[0]['excerpt'] );
+	}
+
+	/**
 	 * The `types` filter should actually exclude non-selected types, not
 	 * just label results.
 	 */

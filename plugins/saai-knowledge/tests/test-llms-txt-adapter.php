@@ -125,4 +125,43 @@ class Test_Llms_Txt_Adapter extends WP_UnitTestCase {
 
 		$this->assertSame( '', $result );
 	}
+
+	/**
+	 * The excerpt is built with the item as the current post: Yoast SEO and
+	 * Rank Math don't set it, and a restriction that reads it would find
+	 * another post, or none (Issue #139).
+	 */
+	public function test_fallback_builds_the_excerpt_with_the_item_as_the_current_post() {
+		$other_id = self::factory()->post->create();
+		$post_id  = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_faq',
+				'post_content' => 'Secret answer.',
+				'post_excerpt' => '',
+				'post_status'  => 'publish',
+			)
+		);
+
+		add_filter(
+			'the_content',
+			static function ( $content ) use ( $post_id ) {
+				return get_the_ID() === $post_id ? 'Members only.' : $content;
+			}
+		);
+
+		$GLOBALS['post'] = get_post( $other_id ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- stands in for the host plugin's page; WP_UnitTestCase resets it.
+
+		$this->assertSame( 'Members only.', trim( $this->adapter->filter_yoast_description( '', $post_id, 'saai_faq' ) ) );
+		$this->assertSame( 'Members only.', trim( $this->adapter->filter_rank_math_description( '', get_post( $post_id ) ) ) );
+		$this->assertSame( $other_id, get_the_ID() );
+	}
+
+	/**
+	 * An ID that belongs to no post yields an empty description.
+	 */
+	public function test_fallback_returns_an_empty_string_for_a_missing_post() {
+		$GLOBALS['post'] = $this->create_faq_with_excerpt( 'Another post.' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- WP_UnitTestCase resets it.
+
+		$this->assertSame( '', $this->adapter->filter_yoast_description( '', 999999, 'saai_faq' ) );
+	}
 }
