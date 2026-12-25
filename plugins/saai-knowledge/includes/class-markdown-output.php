@@ -184,11 +184,17 @@ final class Markdown_Output {
 	 * for ?format=markdown — AI/RAG crawlers — overwhelmingly send no
 	 * cookies at all, so the cache still serves its purpose for them.
 	 *
+	 * A post that uses a synced pattern (a core/block reference) skips the
+	 * cache too: the pattern is a wp_block post of its own, so editing it
+	 * changes this output without saving this post, and flush_cache() never
+	 * runs for it (Issue #133). Same check, same reason, as
+	 * Faq_List::render_answer().
+	 *
 	 * @param \WP_Post $post The post to render.
 	 * @return string
 	 */
 	public function render_cached( \WP_Post $post ): string {
-		if ( ! empty( $_COOKIE ) ) {
+		if ( ! empty( $_COOKIE ) || has_block( 'core/block', $post ) ) {
 			return $this->render( $post );
 		}
 

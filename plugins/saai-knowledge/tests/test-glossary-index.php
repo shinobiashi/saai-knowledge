@@ -30,18 +30,6 @@ class Test_Glossary_Index extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The transient key grouped_items() caches under for the current
-	 * request's locale — mirrors Glossary_Index::cache_key() (private)
-	 * exactly, so tests can assert on it without depending on a specific
-	 * locale value.
-	 *
-	 * @return string
-	 */
-	private function cache_key(): string {
-		return 'saai_glossary_index_' . md5( get_locale() );
-	}
-
-	/**
 	 * Creates a published glossary entry.
 	 *
 	 * @param string $title   Term title.
@@ -258,7 +246,7 @@ class Test_Glossary_Index extends WP_UnitTestCase {
 	 * equivalent test).
 	 */
 	public function test_maybe_flush_cache_on_slug_change_flushes_only_on_a_real_slug_change() {
-		$this->index->grouped_items();
+		$generation = get_option( 'saai_glossary_index_generation' );
 
 		$this->index->maybe_flush_cache_on_slug_change(
 			array(
@@ -270,13 +258,13 @@ class Test_Glossary_Index extends WP_UnitTestCase {
 				'autolink_max_links' => 5,
 			)
 		);
-		$this->assertIsArray( get_transient( $this->cache_key() ), 'An unrelated field change must not flush the cache.' );
+		$this->assertSame( $generation, get_option( 'saai_glossary_index_generation' ), 'An unrelated field change must not flush the cache.' );
 
 		$this->index->maybe_flush_cache_on_slug_change(
 			array( 'slug_glossary' => 'glossary' ),
 			array( 'slug_glossary' => 'terms' )
 		);
-		$this->assertFalse( get_transient( $this->cache_key() ), 'A slug_glossary change must flush the cache.' );
+		$this->assertNotSame( $generation, get_option( 'saai_glossary_index_generation' ), 'A slug_glossary change must flush the cache.' );
 	}
 
 	/**
@@ -315,11 +303,11 @@ class Test_Glossary_Index extends WP_UnitTestCase {
 
 		delete_option( 'saai_knowledge_settings' );
 
-		$this->index->grouped_items();
+		$generation = get_option( 'saai_glossary_index_generation' );
 
 		add_option( 'saai_knowledge_settings', array( 'slug_glossary' => 'terms' ) );
 
-		$this->assertFalse( get_transient( $this->cache_key() ) );
+		$this->assertNotSame( $generation, get_option( 'saai_glossary_index_generation' ) );
 	}
 
 	/**
