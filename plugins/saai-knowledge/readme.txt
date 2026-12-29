@@ -169,6 +169,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 
 == Upgrade Notice ==
 
+= 1.1.1 =
+Recommended if you use a membership or age-check plugin, or more than one language. Live search excerpts now follow restrictions that check which post is being shown. llms.txt and the Knowledge Base sidebar list the language being viewed. Markdown pages show the current text of synced patterns.
+
 = 1.1.0 =
 If you use the RAG export, run one full export after updating, and page with the new cursor parameter: with page, content updated during a sync can make it skip other items. If your client reads updated_at with a fixed format, update it: it now ends with Z. New: a list of content no longer public.
 
