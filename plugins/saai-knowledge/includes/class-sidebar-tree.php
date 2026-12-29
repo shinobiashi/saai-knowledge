@@ -16,11 +16,11 @@ defined( 'ABSPATH' ) || exit;
 final class Sidebar_Tree {
 
 	/**
-	 * Transient key the assembled tree skeleton is cached under.
+	 * Name of the assembled tree skeleton's cache, see Locale_Cache.
 	 *
 	 * @var string
 	 */
-	private const CACHE_KEY = 'saai_kb_sidebar_tree';
+	private const CACHE_NAME = 'saai_kb_sidebar_tree';
 
 	/**
 	 * How long the skeleton is cached for. This block renders on nearly every
@@ -37,17 +37,31 @@ final class Sidebar_Tree {
 	private const CACHE_TTL = HOUR_IN_SECONDS;
 
 	/**
+	 * Holds the tree skeleton for each locale.
+	 *
+	 * @var Locale_Cache
+	 */
+	private Locale_Cache $cache;
+
+	/**
+	 * Sets up the cache.
+	 */
+	public function __construct() {
+		$this->cache = new Locale_Cache( self::CACHE_NAME, self::CACHE_TTL );
+	}
+
+	/**
 	 * Hooks cache invalidation into WordPress. build()/build_skeleton() need
 	 * no registration themselves — they're called directly by render.php.
 	 */
 	public function register(): void {
 		add_action( 'save_post_saai_kb', array( $this, 'flush_cache' ) );
-		add_action( 'trashed_post', array( $this, 'flush_cache' ) );
+		add_action( 'trashed_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		// wp_delete_post( $id, true ) (REST's force=true, `wp post delete
 		// --force`) skips wp_trash_post() entirely, so trashed_post never
 		// fires — deleted_post is needed too (same reasoning as
 		// Llms_Index::register()).
-		add_action( 'deleted_post', array( $this, 'flush_cache' ) );
+		add_action( 'deleted_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		add_action( 'created_saai_category', array( $this, 'flush_cache' ) );
 		add_action( 'edited_saai_category', array( $this, 'flush_cache' ) );
 		add_action( 'delete_saai_category', array( $this, 'flush_cache' ) );
@@ -59,8 +73,7 @@ final class Sidebar_Tree {
 		// so this is needed to catch that case too (Codex review). Not
 		// narrowed to saai_kb objects: 'saai_category' is shared with
 		// saai_faq (docs/DESIGN.md section 3.2), and flushing on an
-		// unrelated saai_faq's term change is a harmless extra rebuild, the
-		// same tradeoff trashed_post/deleted_post above already accept.
+		// unrelated saai_faq's term change is a harmless extra rebuild.
 		add_action( 'set_object_terms', array( $this, 'flush_cache_on_term_relationship_change' ), 10, 4 );
 		add_action( 'update_option_saai_knowledge_settings', array( $this, 'maybe_flush_cache_on_slug_change' ), 10, 2 );
 		// A brand-new install has no saai_knowledge_settings option row yet;
@@ -71,6 +84,22 @@ final class Sidebar_Tree {
 		// this, a slug changed on that very first save wouldn't flush this
 		// cache at all (Codex review).
 		add_action( 'add_option_saai_knowledge_settings', array( $this, 'flush_cache' ) );
+	}
+
+	/**
+	 * Flushes the cache when a post of saai_kb is trashed or deleted.
+	 * trashed_post and deleted_post fire for every post type, revisions
+	 * included, and a flush writes an option, so the others are left out.
+	 *
+	 * @param int   $post_id The post's ID.
+	 * @param mixed $post    The deleted post (deleted_post), or its previous status (trashed_post).
+	 */
+	public function flush_cache_on_post_removal( int $post_id, $post = null ): void {
+		$post_type = get_post_type( $post instanceof \WP_Post ? $post : $post_id );
+
+		if ( 'saai_kb' === $post_type ) {
+			$this->flush_cache();
+		}
 	}
 
 	/**
@@ -111,8 +140,7 @@ final class Sidebar_Tree {
 		// The cached skeleton has no 'expanded' flags baked in (they depend on
 		// the current request's post/term, so can't be shared across
 		// requests) — apply_expansion() fills them in on the cached copy,
-		// which get_transient() already handed back as a fresh unserialized
-		// array, safe to mutate without corrupting the cache.
+		// an array of its own, safe to mutate without corrupting the cache.
 		$tree = $this->apply_expansion( $this->cached_skeleton(), $ancestor_term_ids );
 
 		/**
@@ -142,33 +170,25 @@ final class Sidebar_Tree {
 	}
 
 	/**
-	 * Returns the cached tree skeleton (no 'expanded' flags), building and
-	 * caching it on a miss.
+	 * Returns the current locale's cached tree skeleton (no 'expanded'
+	 * flags), building and caching it on a miss.
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
 	private function cached_skeleton(): array {
-		$cached = get_transient( self::CACHE_KEY );
+		$skeleton = $this->cache->remember( fn(): array => $this->build_skeleton() );
 
-		if ( is_array( $cached ) ) {
-			return $cached;
-		}
-
-		$skeleton = $this->build_skeleton();
-
-		set_transient( self::CACHE_KEY, $skeleton, self::CACHE_TTL );
-
-		return $skeleton;
+		return is_array( $skeleton ) ? $skeleton : $this->build_skeleton();
 	}
 
 	/**
-	 * Deletes the cached skeleton. Hooked to everything that can change the
-	 * tree's shape: saai_kb save/trash/delete and saai_category
-	 * create/edit/delete. A stale cache otherwise only self-heals after
-	 * CACHE_TTL.
+	 * Makes the cached skeleton stale in every language. Hooked to everything
+	 * that can change the tree's shape: saai_kb save/trash/delete and
+	 * saai_category create/edit/delete. A stale cache otherwise only
+	 * self-heals after CACHE_TTL.
 	 */
 	public function flush_cache(): void {
-		delete_transient( self::CACHE_KEY );
+		$this->cache->flush();
 	}
 
 	/**

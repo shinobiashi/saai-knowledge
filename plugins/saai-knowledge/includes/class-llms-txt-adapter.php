@@ -119,6 +119,11 @@ final class Llms_Txt_Adapter {
 	 * Fills an empty description with our own plain-text excerpt; leaves a
 	 * non-empty one (the host plugin's own resolved value) untouched.
 	 *
+	 * The excerpt is built with the item as the current post, as in
+	 * Search::excerpt_for(): Yoast SEO and Rank Math loop over their items
+	 * without setting it (checked in the source of 29.1 and 1.0.285), while
+	 * All in One SEO sets it itself (5.0.7).
+	 *
 	 * @param mixed $description The host plugin's description value.
 	 * @param int   $post_id     Post ID to fall back to.
 	 * @return string
@@ -130,7 +135,15 @@ final class Llms_Txt_Adapter {
 			return $description;
 		}
 
-		return html_entity_decode( wp_strip_all_tags( get_the_excerpt( $post_id ) ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' );
+		$post = get_post( $post_id );
+
+		if ( ! $post instanceof \WP_Post ) {
+			return '';
+		}
+
+		$excerpt = Post_Context::run( $post, static fn() => get_the_excerpt( $post ) );
+
+		return html_entity_decode( wp_strip_all_tags( $excerpt ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' );
 	}
 
 	/**

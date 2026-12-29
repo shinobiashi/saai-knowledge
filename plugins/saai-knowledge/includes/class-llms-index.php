@@ -25,11 +25,11 @@ final class Llms_Index {
 	private const QUERY_VAR = 'saai_llms_index';
 
 	/**
-	 * Transient key the rendered index is cached under.
+	 * Name of the rendered index's cache, see Locale_Cache.
 	 *
 	 * @var string
 	 */
-	private const CACHE_KEY = 'saai_llms_index';
+	private const CACHE_NAME = 'saai_llms_index';
 
 	/**
 	 * How long the rendered index is cached for.
@@ -46,6 +46,20 @@ final class Llms_Index {
 	 * @var int
 	 */
 	private const MAX_ITEMS_PER_TYPE = 1000;
+
+	/**
+	 * Holds the rendered index for each locale.
+	 *
+	 * @var Locale_Cache
+	 */
+	private Locale_Cache $cache;
+
+	/**
+	 * Sets up the cache.
+	 */
+	public function __construct() {
+		$this->cache = new Locale_Cache( self::CACHE_NAME, self::CACHE_TTL );
+	}
 
 	/**
 	 * Hooks the rewrite rule, the request handler, and cache invalidation
@@ -71,14 +85,18 @@ final class Llms_Index {
 		add_action( 'save_post_saai_faq', array( $this, 'flush_cache' ) );
 		add_action( 'save_post_saai_kb', array( $this, 'flush_cache' ) );
 		add_action( 'save_post_saai_glossary', array( $this, 'flush_cache' ) );
-		add_action( 'trashed_post', array( $this, 'flush_cache' ) );
+		add_action( 'trashed_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		// wp_delete_post( $id, true ) (REST's force=true, `wp post delete
 		// --force`, WP-CLI's default for CPTs without Trash support) skips
 		// wp_trash_post() entirely, so trashed_post never fires — only
 		// deleted_post does (Codex review; Autolinker::handle_post_deleted()
 		// already needs the same second hook for the same reason).
-		add_action( 'deleted_post', array( $this, 'flush_cache' ) );
+		add_action( 'deleted_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		add_action( 'update_option_saai_knowledge_settings', array( $this, 'maybe_flush_cache_on_slug_change' ), 10, 2 );
+		// The first save of the settings on a new install goes through
+		// add_option(), which doesn't fire update_option_{$option} (same
+		// reasoning as Sidebar_Tree::register()).
+		add_action( 'add_option_saai_knowledge_settings', array( $this, 'flush_cache' ) );
 	}
 
 	/**
@@ -180,30 +198,40 @@ final class Llms_Index {
 	}
 
 	/**
-	 * Returns the cached rendered index, building and caching it on a miss.
+	 * Returns the rendered index of the current locale from the cache,
+	 * building and caching it on a miss.
 	 *
 	 * @return string
 	 */
 	public function build_index_cached(): string {
-		$cached = get_transient( self::CACHE_KEY );
+		$index = $this->cache->remember( array( $this, 'build_index' ) );
 
-		if ( is_string( $cached ) ) {
-			return $cached;
-		}
-
-		$index = $this->build_index();
-
-		set_transient( self::CACHE_KEY, $index, self::CACHE_TTL );
-
-		return $index;
+		return is_string( $index ) ? $index : $this->build_index();
 	}
 
 	/**
-	 * Deletes the cached index. Hooked to save/trash of the three content
-	 * post types; a stale cache otherwise only self-heals after CACHE_TTL.
+	 * Makes the cached index stale in every language. Hooked to save/trash of
+	 * the three content post types; a stale cache otherwise only self-heals
+	 * after CACHE_TTL.
 	 */
 	public function flush_cache(): void {
-		delete_transient( self::CACHE_KEY );
+		$this->cache->flush();
+	}
+
+	/**
+	 * Flushes the cache when a post of one of the listed types is trashed or deleted.
+	 * trashed_post and deleted_post fire for every post type, revisions
+	 * included, and a flush writes an option, so the others are left out.
+	 *
+	 * @param int   $post_id The post's ID.
+	 * @param mixed $post    The deleted post (deleted_post), or its previous status (trashed_post).
+	 */
+	public function flush_cache_on_post_removal( int $post_id, $post = null ): void {
+		$post_type = get_post_type( $post instanceof \WP_Post ? $post : $post_id );
+
+		if ( in_array( $post_type, $this->post_types(), true ) ) {
+			$this->flush_cache();
+		}
 	}
 
 	/**

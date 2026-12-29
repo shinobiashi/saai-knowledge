@@ -196,11 +196,11 @@ class Test_Kb_Sidebar extends WP_UnitTestCase {
 		$term_id = self::factory()->term->create( array( 'taxonomy' => 'saai_category' ) );
 		$faq_id  = self::factory()->post->create( array( 'post_type' => 'saai_faq' ) );
 
-		$sidebar_tree->build();
+		$generation = get_option( 'saai_kb_sidebar_tree_generation' );
 
 		wp_set_object_terms( $faq_id, array( $term_id ), 'saai_category' );
 
-		$this->assertFalse( get_transient( 'saai_kb_sidebar_tree' ) );
+		$this->assertNotSame( $generation, get_option( 'saai_kb_sidebar_tree_generation' ) );
 	}
 
 	/**
@@ -211,7 +211,7 @@ class Test_Kb_Sidebar extends WP_UnitTestCase {
 	 */
 	public function test_maybe_flush_cache_on_slug_change_flushes_only_on_a_real_slug_change() {
 		$sidebar_tree = new Sidebar_Tree();
-		$sidebar_tree->build();
+		$generation   = get_option( 'saai_kb_sidebar_tree_generation' );
 
 		$sidebar_tree->maybe_flush_cache_on_slug_change(
 			array(
@@ -223,13 +223,13 @@ class Test_Kb_Sidebar extends WP_UnitTestCase {
 				'autolink_max_links' => 5,
 			)
 		);
-		$this->assertIsArray( get_transient( 'saai_kb_sidebar_tree' ), 'An unrelated field change must not flush the cache.' );
+		$this->assertSame( $generation, get_option( 'saai_kb_sidebar_tree_generation' ), 'An unrelated field change must not flush the cache.' );
 
 		$sidebar_tree->maybe_flush_cache_on_slug_change(
 			array( 'slug_kb' => 'kb' ),
 			array( 'slug_kb' => 'articles' )
 		);
-		$this->assertFalse( get_transient( 'saai_kb_sidebar_tree' ), 'A slug_kb change must flush the cache.' );
+		$this->assertNotSame( $generation, get_option( 'saai_kb_sidebar_tree_generation' ), 'A slug_kb change must flush the cache.' );
 	}
 
 	/**
@@ -246,11 +246,11 @@ class Test_Kb_Sidebar extends WP_UnitTestCase {
 
 		delete_option( 'saai_knowledge_settings' );
 
-		$sidebar_tree->build();
+		$generation = get_option( 'saai_kb_sidebar_tree_generation' );
 
 		add_option( 'saai_knowledge_settings', array( 'slug_kb' => 'articles' ) );
 
-		$this->assertFalse( get_transient( 'saai_kb_sidebar_tree' ) );
+		$this->assertNotSame( $generation, get_option( 'saai_kb_sidebar_tree_generation' ) );
 	}
 
 	/**

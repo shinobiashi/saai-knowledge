@@ -506,4 +506,69 @@ class Test_Markdown_Output extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'SESSION-SPECIFIC-CONTENT', $anonymous_render );
 		$this->assertStringContainsString( 'Public body.', $anonymous_render );
 	}
+
+	/**
+	 * A synced pattern is a wp_block post of its own: editing it changes the
+	 * Markdown of every post that uses it without saving any of them, so
+	 * nothing would clear their cached copies (Issue #133).
+	 */
+	public function test_render_cached_reflects_an_edited_synced_pattern() {
+		$pattern_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_block',
+				'post_content' => '<!-- wp:paragraph --><p>Old pattern text.</p><!-- /wp:paragraph -->',
+				'post_status'  => 'publish',
+			)
+		);
+		$post_id    = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_kb',
+				'post_content' => '<!-- wp:group --><div class="wp-block-group"><!-- wp:block {"ref":' . $pattern_id . '} /--></div><!-- /wp:group -->',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$this->assertStringContainsString( 'Old pattern text.', $this->service->render_cached( get_post( $post_id ) ) );
+
+		wp_update_post(
+			array(
+				'ID'           => $pattern_id,
+				'post_content' => '<!-- wp:paragraph --><p>New pattern text.</p><!-- /wp:paragraph -->',
+			)
+		);
+
+		$markdown = $this->service->render_cached( get_post( $post_id ) );
+
+		$this->assertStringContainsString( 'New pattern text.', $markdown );
+		$this->assertStringNotContainsString( 'Old pattern text.', $markdown );
+	}
+
+	/**
+	 * Without a synced pattern, a second call is served from the cache: the
+	 * body is not rendered again.
+	 */
+	public function test_render_cached_still_caches_a_post_without_a_synced_pattern() {
+		$post_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_kb',
+				'post_content' => '<!-- wp:paragraph --><p>Plain body.</p><!-- /wp:paragraph -->',
+				'post_status'  => 'publish',
+			)
+		);
+
+		$renders = 0;
+		$count   = static function ( $markdown ) use ( &$renders ) {
+			++$renders;
+
+			return $markdown;
+		};
+
+		add_filter( 'saai_markdown_output', $count );
+
+		$first  = $this->service->render_cached( get_post( $post_id ) );
+		$second = $this->service->render_cached( get_post( $post_id ) );
+
+		$this->assertSame( $first, $second );
+		$this->assertSame( 1, $renders );
+	}
 }

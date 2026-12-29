@@ -332,11 +332,17 @@ final class Search {
 	 * callbacks matter for access control isn't something this plugin can
 	 * distinguish from purely cosmetic ones, so the whole pipeline has to run.
 	 *
+	 * It has to run with the result as the current post, too: a REST request
+	 * has none, so a callback that looks up the post it is filtering with
+	 * get_the_ID() found nothing to restrict (Issue #139).
+	 *
 	 * @param \WP_Post $post Result post.
 	 * @return string
 	 */
 	private static function excerpt_for( \WP_Post $post ): string {
-		return html_entity_decode( wp_strip_all_tags( get_the_excerpt( $post ) ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' );
+		$excerpt = Post_Context::run( $post, static fn() => get_the_excerpt( $post ) );
+
+		return html_entity_decode( wp_strip_all_tags( $excerpt ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' );
 	}
 
 	/**

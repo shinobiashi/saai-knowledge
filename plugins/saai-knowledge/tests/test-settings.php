@@ -535,6 +535,17 @@ class Test_Settings extends WP_UnitTestCase {
 		// it behind either (Codex review).
 		update_option( 'saai_knowledge_version', SAAI_KNOWLEDGE_VERSION );
 
+		// Written by Locale_Cache each time one of the cached lists changes.
+		$generation_options = array( 'saai_llms_index_generation', 'saai_glossary_index_generation', 'saai_kb_sidebar_tree_generation' );
+
+		( new \SAAI\Knowledge\Llms_Index() )->flush_cache();
+		( new \SAAI\Knowledge\Glossary_Index() )->flush_cache();
+		( new \SAAI\Knowledge\Sidebar_Tree() )->flush_cache();
+
+		foreach ( $generation_options as $option ) {
+			$this->assertNotEmpty( get_option( $option ), "setup: $option" );
+		}
+
 		$this->run_uninstall();
 
 		$this->assertNull( get_post( $faq_id ) );
@@ -549,6 +560,10 @@ class Test_Settings extends WP_UnitTestCase {
 		$sentinel = 'saai-option-should-not-exist';
 		$this->assertSame( $sentinel, get_option( 'saai_knowledge_settings', $sentinel ) );
 		$this->assertSame( $sentinel, get_option( 'saai_knowledge_version', $sentinel ) );
+
+		foreach ( $generation_options as $option ) {
+			$this->assertSame( $sentinel, get_option( $option, $sentinel ), $option );
+		}
 	}
 
 	/**

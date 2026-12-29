@@ -18,12 +18,11 @@ defined( 'ABSPATH' ) || exit;
 final class Glossary_Index {
 
 	/**
-	 * Transient key prefix the grouped index is cached under — see
-	 * cache_key() for the full key shape (folds in the active locale).
+	 * Name of the grouped index's cache, see Locale_Cache.
 	 *
 	 * @var string
 	 */
-	private const CACHE_KEY_PREFIX = 'saai_glossary_index_';
+	private const CACHE_NAME = 'saai_glossary_index';
 
 	/**
 	 * How long the grouped index is cached for. Like Sidebar_Tree, this
@@ -36,16 +35,30 @@ final class Glossary_Index {
 	private const CACHE_TTL = HOUR_IN_SECONDS;
 
 	/**
+	 * Holds the grouped index for each locale.
+	 *
+	 * @var Locale_Cache
+	 */
+	private Locale_Cache $cache;
+
+	/**
+	 * Sets up the cache.
+	 */
+	public function __construct() {
+		$this->cache = new Locale_Cache( self::CACHE_NAME, self::CACHE_TTL );
+	}
+
+	/**
 	 * Hooks cache invalidation into WordPress.
 	 */
 	public function register(): void {
 		add_action( 'save_post_saai_glossary', array( $this, 'flush_cache' ) );
-		add_action( 'trashed_post', array( $this, 'flush_cache' ) );
+		add_action( 'trashed_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		// wp_delete_post( $id, true ) (REST's force=true, `wp post delete
 		// --force`) skips wp_trash_post() entirely, so trashed_post never
 		// fires — deleted_post is needed too (same reasoning as
 		// Llms_Index::register()).
-		add_action( 'deleted_post', array( $this, 'flush_cache' ) );
+		add_action( 'deleted_post', array( $this, 'flush_cache_on_post_removal' ), 10, 2 );
 		// A direct update_post_meta( $id, Post_Meta::READING, ... ) call (an
 		// import script, a migration, another plugin) changes a term's
 		// bucket/sort key without going through wp_update_post(), so
@@ -65,6 +78,22 @@ final class Glossary_Index {
 		// this, a slug changed on that very first save wouldn't flush this
 		// cache at all (Codex review).
 		add_action( 'add_option_saai_knowledge_settings', array( $this, 'flush_cache' ) );
+	}
+
+	/**
+	 * Flushes the cache when a post of saai_glossary is trashed or deleted.
+	 * trashed_post and deleted_post fire for every post type, revisions
+	 * included, and a flush writes an option, so the others are left out.
+	 *
+	 * @param int   $post_id The post's ID.
+	 * @param mixed $post    The deleted post (deleted_post), or its previous status (trashed_post).
+	 */
+	public function flush_cache_on_post_removal( int $post_id, $post = null ): void {
+		$post_type = get_post_type( $post instanceof \WP_Post ? $post : $post_id );
+
+		if ( 'saai_glossary' === $post_type ) {
+			$this->flush_cache();
+		}
 	}
 
 	/**
@@ -298,56 +327,24 @@ final class Glossary_Index {
 	}
 
 	/**
-	 * The cached result of grouped_items_uncached(), building and caching it
-	 * on a miss.
+	 * The current locale's cached result of grouped_items_uncached(),
+	 * building and caching it on a miss.
 	 *
 	 * @return array<int, array<string, mixed>> Groups shaped [ 'bucket' => string, 'items' => item[] ].
 	 */
 	public function grouped_items(): array {
-		$key    = self::cache_key();
-		$cached = get_transient( $key );
+		$groups = $this->cache->remember( fn(): array => $this->grouped_items_uncached() );
 
-		if ( is_array( $cached ) ) {
-			return $cached;
-		}
-
-		$groups = $this->grouped_items_uncached();
-
-		set_transient( $key, $groups, self::CACHE_TTL );
-
-		return $groups;
+		return is_array( $groups ) ? $groups : $this->grouped_items_uncached();
 	}
 
 	/**
-	 * The transient key the grouped index is cached under for the current
-	 * request's active locale.
-	 *
-	 * A multilingual site (WPML/Polylang) filters get_locale() (via
-	 * pre_get_posts/the_title/post_type_link, in turn) to the language the
-	 * current request is viewing, so grouped_items_uncached()'s query
-	 * results, titles, and URLs all vary by it — a single site-wide key
-	 * would let whichever language rendered the index first get served to
-	 * every other language for up to CACHE_TTL (Codex review).
-	 *
-	 * flush_cache() only ever clears the CURRENT request's locale key, not
-	 * every language's cached copy — the same TTL-bounded-staleness
-	 * tradeoff this codebase already accepts elsewhere (docs/review-backlog.md)
-	 * for invalidation paths that can't cheaply reach every affected cache
-	 * entry.
-	 *
-	 * @return string
-	 */
-	private static function cache_key(): string {
-		return self::CACHE_KEY_PREFIX . md5( get_locale() );
-	}
-
-	/**
-	 * Deletes the current locale's cached grouped index. Hooked to
+	 * Makes the cached grouped index stale in every language. Hooked to
 	 * save/trash/delete of saai_glossary posts. A stale cache otherwise only
 	 * self-heals after CACHE_TTL.
 	 */
 	public function flush_cache(): void {
-		delete_transient( self::cache_key() );
+		$this->cache->flush();
 	}
 
 	/**
