@@ -49,3 +49,7 @@ paths:
 - 「この値が投稿のオブジェクトキャッシュに残らない」を見るテストは、先に `clean_post_cache()` する。投稿を公開した時点で写しがキャッシュに入り、後からの `update_post_caches()` は `wp_cache_add_multiple()` で上書きしないので、消さないと対策を外してもテストが通る（#52 IR-1）。
 - 対策を外して（ミューテーション）、それを守るはずのテストが落ちることを確かめる。#52 では、別の仕組み（履歴の行）のおかげで通っていて、名指したクエリの条件を外しても落ちないテストがあった（IR-2）。同じ結果になる条件を 2 つ並べると、片方を外しても落ちなくなる（A2-1。条件を 1 つのフラグにまとめた）。
 - dev サイト（10030）は `$wpdb->show_errors` が有効で、クエリが失敗すると DB エラーの HTML が先に出て、REST のエラー応答の HTTP ステータスが 200 に見えることがある（#52）。DB の失敗を返す経路は、本文の `code` で確かめるか、tests サイト（10031。`show_errors` は無効）で確かめる。
+- 多言語の確認は、tests サイト（10031）に Polylang を入れて実際の HTTP で行う（#134）。
+  - 準備: `wp plugin install polylang` → `wp --context=cli plugin activate polylang` → `wp eval-file` で言語を足し、`PLL()->options` の `post_types`・`taxonomies` に `saai_*` を入れる → `wp rewrite flush --hard`。
+  - 順番: 先にエディターのプレビュー（`block-renderer` の REST）を開き、そのあと公開側を言語ごとに見る。公開側だけだと、プレビューで作った全言語の一覧がキャッシュに入る不具合を見落とす（PR #141 の R1-1）。
+  - 片付け: アンインストールしても option（`polylang` など）と、タクソノミー `language`・`term_language`・`term_translations`・`post_translations` の行が残るので消す。
