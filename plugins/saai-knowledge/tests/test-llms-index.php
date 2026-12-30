@@ -490,7 +490,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 	 * With Polylang and the language in a directory of the URL, the index
 	 * opens under every language's prefix, and still opens without one: also
 	 * when the default language has a prefix too, where Polylang removes the
-	 * unprefixed form of every rule it changes (Issue #142).
+	 * unprefixed form of an archive's rule (Issue #142).
 	 *
 	 * @dataProvider data_language_directory_urls
 	 *
@@ -522,6 +522,10 @@ class Test_Llms_Index extends WP_UnitTestCase {
 			$this->assertSame( $post_type, get_query_var( 'post_type' ) );
 			$this->assertFalse( is_404() );
 		} finally {
+			// The registration is a process-global, not DB state, so the
+			// rollback after the test would leave this slug in place.
+			delete_option( 'saai_knowledge_settings' );
+			( new Post_Types() )->register_post_types();
 			$wp_rewrite = $original_wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring the shared global.
 		}
 	}
