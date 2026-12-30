@@ -42,6 +42,8 @@ add_action( 'saai_loaded', function ( $plugin ) {
 | `saai_autolink_enabled` | `( bool $enabled, WP_Post $post ): bool` | 投稿単位の最終有効判定 |
 | `saai_autolink_match_rejected` | `( bool $rejected, array $match ): bool` | スクリプト境界判定の上書き。`$match = [ 'pattern', 'text', 'offset', 'before_char', 'after_char' ]` |
 
+用語の抜粋だけを変えるなら、`saai_autolink_dictionary` ではなく §3.2 の `saai_glossary_excerpt` を使う。`saai_autolink_dictionary` で変えた `excerpt` は処理済み本文のキャッシュに入り、永続オブジェクトキャッシュのあるサイトでは最長 1 時間、ほかの閲覧者にも出る。
+
 ### 3.2 KB / 表示
 
 | フック | シグネチャ | 用途 |
@@ -50,6 +52,7 @@ add_action( 'saai_loaded', function ( $plugin ) {
 | `saai_kb_toc_items` | `( array $headings, array $context ): array` | ページ内目次の見出しリストの加工。heading 形状: `[ 'id' => string, 'text' => string, 'level' => 2\|3 ]`。`$context = [ 'post_id' => int ]` |
 | `saai_breadcrumbs_items` | `( array $trail, array $context ): array` | パンくずリストの加工。node 形状: `[ 'label' => string, 'url' => string, 'current' => bool ]`。`$context = [ 'post_id' => int\|null, 'term_id' => int\|null, 'taxonomy' => string ]` |
 | `saai_faq_query_args` | `( array $args, array $block_attrs ): array` | FAQ 一覧ブロックの WP_Query 引数調整。有料版が商品タブの描画時に紐づけ FAQ の `post__in`（+ `orderby => post__in`）を注入する |
+| `saai_glossary_excerpt` | `( string $excerpt, WP_Post $term ): string` | 用語の抜粋の差し替え（1.2.0）。ツールチップ、用語ページの DefinedTerm の `description`、有料版の商品ページの定義文に掛かる。`''` で抜粋を出さない。契約の詳細は下 |
 | `saai_structured_data` | `( array $schema, string $schema_type, ?WP_Post $post ): array` | JSON-LD 出力の加工。`$schema_type` は `faq-page` / `qa-page` / `defined-term` / `breadcrumbs` |
 | `saai_template` | `( string $template_path, string $slug ): string` | クラシックテーマ向けテンプレート解決の最終上書き。`$slug` 例: `single-saai_kb` |
 
@@ -59,6 +62,49 @@ add_action( 'saai_loaded', function ( $plugin ) {
 で異なる結果を返しうるため、その場合はクエリスコープと実際に描画されるテンプレートが一致しな
 くなることがある。クエリスコープの判定にも確実に反映させたい場合は、`init` フック以前
 （またはそれより早く）で登録すること。
+
+`saai_glossary_excerpt` の契約（Issue #138）:
+
+- 値はエスケープ前のプレーンテキスト（手動の抜粋、無ければ本文の先頭 55 単位）。HTML を返しても文字として出る。文字列以外を返すと無視し、元の抜粋を使う。
+- ツールチップと JSON-LD では、結果をどこにもキャッシュせず、表示のたびに掛ける。閲覧者ごとに違う値（会員には抜粋、それ以外には紹介文）を返してよく、後から足したコールバックも次の表示から効く。ページ全体のキャッシュは対象外。
+- 有料版の定義文も表示のたびに掛けるが、FAQ の回答や Markdown 出力の本文に商品の用語集を置いた場合は、描画した回答・本文ごと最長 1 日キャッシュされる。このキャッシュを使うのは Cookie の無いリクエストだけなので、ログイン中の会員向けの値がほかの人に出ることはない。Cookie によらない区別（IP アドレスなど）は混ざりうる。
+- 検索結果と、SEO プラグインの llms.txt に渡す説明文には掛からない（`get_the_excerpt()` を使う。手動の抜粋が無ければ `the_content` を通る）。
+- 用語は「現在の投稿」とは限らない（ツールチップでは、リンク元の記事が現在の投稿）。`get_the_ID()` ではなく `$term` で判定する。
+- 用語の本文を `the_content` に通して抜粋を作るコールバックは、先に用語を現在の投稿にする（下の例）。しないと、`get_the_ID()` で判定する会員制プラグインはリンク元の記事を見るので、制限が掛からず、本文がそのまま出る。返す前に、タグを除いて長さを切り、最後に文字参照をデコードする。デコードしないと JSON-LD に `&#8220;` などがそのまま出て、先にデコードすると、本文に文字として書かれた `<br>` などがタグとして消える。
+- パスワード保護された用語のツールチップでは呼ばない（抜粋は空のまま）。本文から抜粋を作るコールバックが、保護された内容を出さないようにするため。用語ページの JSON-LD は、パスワード未入力の閲覧者にはまるごと出ない。
+- `saai_autolink_dictionary` のコールバックが足した、用語でないエントリーでは呼ばない。
+- 順番: ツールチップでは `saai_autolink_dictionary` の後、JSON-LD では `saai_structured_data` の前。JSON-LD で `''` のときも `description` のキーは残る。
+- コールバックの中で用語の本文を `the_content` に通しても、用語どうしで再帰せず、ページの出力も変わらない。その間は、自動リンクは動かず（`process()` は受け取った HTML をそのまま返す）、有料版の定義文は空になる。§4 の `saai_kb_before_article` / `saai_kb_after_article` / `saai_glossary_after_definition` は発火せず、FAQ 一覧は FAQPage の JSON-LD を出さず回答をキャッシュしない。FAQ ページの QAPage の JSON-LD にも、コールバックの中で描画した質問・回答は使わない。
+
+```php
+add_filter( 'saai_glossary_excerpt', function ( string $excerpt, WP_Post $term ): string {
+    $previous = array();
+
+    // $post, and what setup_postdata() changes.
+    foreach ( array( 'post', 'id', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'more', 'numpages' ) as $name ) {
+        $previous[ $name ] = $GLOBALS[ $name ] ?? null;
+    }
+
+    try {
+        $GLOBALS['post'] = $term;
+        setup_postdata( $term );
+
+        $html = apply_filters( 'the_content', $term->post_content );
+    } finally {
+        // Fires `the_post` again, which brings back WooCommerce's $product.
+        if ( $previous['post'] instanceof WP_Post ) {
+            setup_postdata( $previous['post'] );
+        }
+
+        foreach ( $previous as $name => $value ) {
+            $GLOBALS[ $name ] = $value;
+        }
+    }
+
+    // Tags go first and entities last, so that a literal "<br>" in the text stays.
+    return html_entity_decode( wp_html_excerpt( $html, 100, '…' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+}, 10, 2 );
+```
 
 ### 3.3 検索
 
@@ -132,7 +178,7 @@ add_action( 'saai_loaded', function ( $plugin ) {
 | 商品説明への用語ツールチップ | `$plugin->autolinker()->process()`（長い説明は自前の `the_content` フック、短い説明は `woocommerce_short_description` / `render_block_*` から。`$context` に紐づけ用語 ID の指紋 `saai_woo_terms` を含める）, `saai_autolink_dictionary`, `saai_autolink_post_types`（`product` を取り除く側） |
 | 商品タブに FAQ | 公開ブロック `saai-knowledge/faq-list` を `render_block()` で描画し、`saai_faq_query_args` で紐づけ FAQ の `post__in` に絞る（紐づけ解決は有料版側のクエリ）。挿入先は WooCommerce の `woocommerce_product_tabs` |
 | 関連 KB セクション | 無料版 API 不要（有料版側のマークアップ。`get_permalink()` / `get_the_title()` のみ）。挿入先は WooCommerce の `woocommerce_after_single_product_summary` |
-| 手動配置ブロック（`product-faq` / `product-docs` / `product-glossary`）+ ショートコード | `product-faq` は商品タブと同じく公開ブロック `saai-knowledge/faq-list` + `saai_faq_query_args`（`category` に商品ごとのマーカーを渡して FAQPage の署名を分ける）。`product-docs` / `product-glossary` は無料版 API 不要（`get_permalink()` / `get_the_title()` / `get_the_excerpt()` のみ）。ブロック名前空間 `saai-knowledge/*` は §6 のとおり無料版と共通 |
+| 手動配置ブロック（`product-faq` / `product-docs` / `product-glossary`）+ ショートコード | `product-faq` は商品タブと同じく公開ブロック `saai-knowledge/faq-list` + `saai_faq_query_args`（`category` に商品ごとのマーカーを渡して FAQPage の署名を分ける）。`product-docs` は無料版 API 不要（`get_permalink()` / `get_the_title()` / `get_the_excerpt()` のみ）。`product-glossary` も同じだが、定義文に `saai_glossary_excerpt` を掛ける（1.2.0 より前の無料版と組んでも、商品ページでは効く）。ブロック名前空間 `saai-knowledge/*` は §6 のとおり無料版と共通 |
 | 設定タブ追加（自動挿入 on/off） | `saai_settings_sections`, `saai_default_settings`。読み取りは `saai_knowledge_settings` オプション（§6） |
 | RAG エクスポートへの商品メタ付与 | `saai_export_record`（`Export_Metadata` が `products` / `product_categories` を追加。CSV のときだけ JSON 文字列。形状と規則は `DESIGN.md` §7.4） |
 

@@ -191,6 +191,12 @@ final class Glossary_Term {
 			return $content;
 		}
 
+		// A callback rendering the body of a term whose excerpt this page
+		// shows, not the page's own definition.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $content;
+		}
+
 		if ( self::$hook_fired || ! in_the_loop() || ! is_singular( 'saai_glossary' ) ) {
 			return $content;
 		}
@@ -322,6 +328,11 @@ final class Glossary_Term {
 			return $block_content;
 		}
 
+		// Same reasoning as append_after_definition_hook()'s equivalent guard.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $block_content;
+		}
+
 		if ( ! is_singular( 'saai_glossary' ) || get_queried_object_id() !== get_the_ID() ) {
 			return $block_content;
 		}
@@ -434,13 +445,17 @@ final class Glossary_Term {
 
 	/**
 	 * A plain-text description for a term's DefinedTerm: its excerpt if set,
-	 * otherwise the first words of its definition body. Shared with the
-	 * auto-link tooltip through Plain_Excerpt.
+	 * otherwise the first words of its definition body, run through the
+	 * saai_glossary_excerpt filter. Shared with the auto-link tooltip through
+	 * Plain_Excerpt.
+	 *
+	 * May be empty. json_ld() keeps the key even then, as it always has for a
+	 * term with no body: a saai_structured_data callback can rely on it.
 	 *
 	 * @param \WP_Post $post The glossary term.
 	 * @return string
 	 */
 	private function description( \WP_Post $post ): string {
-		return Plain_Excerpt::for_post( $post );
+		return Plain_Excerpt::filter( Plain_Excerpt::for_post( $post ), $post );
 	}
 }

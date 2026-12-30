@@ -1179,6 +1179,12 @@ final class Template_Loader {
 			return $pre_render;
 		}
 
+		// A Post Content block in a glossary term's body that a callback is
+		// rendering, not the article: see wrap_kb_article_content_classic().
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $pre_render;
+		}
+
 		if ( ! is_singular( 'saai_kb' ) || get_queried_object_id() !== get_the_ID() ) {
 			return $pre_render;
 		}
@@ -1337,6 +1343,12 @@ final class Template_Loader {
 			return null;
 		}
 
+		// A callback rendering a glossary term's body, not the article: see
+		// wrap_kb_article_content_classic().
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return null;
+		}
+
 		if ( ! in_the_loop() ) {
 			return null;
 		}
@@ -1435,11 +1447,16 @@ final class Template_Loader {
 	 * is enough: it's only nonzero while such a nested block is actively
 	 * rendering, and always back to 0 by the time do_blocks() itself returns.
 	 *
+	 * A saai_glossary_excerpt callback may apply the_content to a term's
+	 * body, and Autolinker calls it at priority 50 of this same chain, so
+	 * that inner pass is turned away too: it would carry the article's
+	 * buffered output off into a tooltip.
+	 *
 	 * @param string $content The fully filtered post content.
 	 * @return string
 	 */
 	public function wrap_kb_article_content_classic( string $content ): string {
-		if ( 0 !== $this->post_content_render_depth || null === $this->classic_before_article_output ) {
+		if ( 0 !== $this->post_content_render_depth || null === $this->classic_before_article_output || doing_filter( 'saai_glossary_excerpt' ) ) {
 			return $content;
 		}
 

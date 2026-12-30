@@ -3,7 +3,7 @@ Contributors:      shinobiashi
 Tags:               faq, knowledge-base, glossary, search, structured-data
 Requires at least:  6.9
 Tested up to:       7.2
-Stable tag:         1.1.1
+Stable tag:         1.2.0
 Requires PHP:       8.2
 License:            GPLv2 or later
 License URI:        https://www.gnu.org/licenses/gpl-2.0.html
@@ -96,7 +96,7 @@ Yes. A single "Markdown & llms.txt" setting controls the `?format=markdown` outp
 
 Partly. Many membership and age-check plugins replace the text of a restricted post when WordPress displays it (with the `the_content` filter). Three parts of this plugin read the stored text instead, so they don't follow that restriction:
 
-* **Glossary terms**: a term with no manual excerpt shows the beginning of its definition in tooltips and in the structured data (JSON-LD) of its page. Fill in the term's Excerpt field with text that anyone may read, and that is used instead. Developers can also change or empty the text with the `saai_autolink_dictionary` (tooltips) and `saai_structured_data` (JSON-LD) filters.
+* **Glossary terms**: a term with no manual excerpt shows the beginning of its definition in tooltips and in the structured data (JSON-LD) of its page. Fill in the term's Excerpt field with text that anyone may read, and that is used instead. Developers can also change or empty the text in both places with the `saai_glossary_excerpt` filter, and give each visitor a different answer: the text for members, for example, and a teaser for everyone else.
 * **FAQ lists**: a list shows the full answers of its FAQs, also in its structured data. Leave restricted FAQs out of the list: set a WordPress password on them, or exclude them with the `saai_faq_query_args` filter.
 * **Table of contents**: it lists the headings of the article. Developers can change or empty it with the `saai_kb_toc_items` filter.
 
@@ -118,6 +118,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 6. Term auto-linking tooltip shown on hover.
 
 == Changelog ==
+
+= 1.2.0 =
+* Added: a `saai_glossary_excerpt` filter that changes or empties the short definition of a glossary term, both in auto-link tooltips and in the structured data (JSON-LD) of the term's page. If a membership or age-check plugin restricts your terms, developers can use it to show a teaser, or nothing, to visitors who may not read them. Until now that took two different filters. The filter runs each time a page is generated, so the answer can depend on who is viewing; if you use a page cache, make sure it keeps those visitors apart.
 
 = 1.1.1 =
 * Fixed: the Markdown version of a page (`?format=markdown`) that contains a synced pattern now has the pattern's current content. After the pattern was edited, crawlers and other clients that send no cookies could keep getting the old text for up to a day.

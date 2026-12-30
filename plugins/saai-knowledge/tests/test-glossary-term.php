@@ -172,6 +172,40 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A saai_structured_data callback gets the description that
+	 * saai_glossary_excerpt returned, and has the last word. An emptied
+	 * description keeps its key, so such a callback can read it.
+	 */
+	public function test_json_ld_description_goes_through_the_excerpt_filter_first() {
+		$post = $this->create_term( array( 'post_excerpt' => 'Stored.' ) );
+		$seen = array();
+
+		add_filter(
+			'saai_structured_data',
+			static function ( $schema ) use ( &$seen ) {
+				$seen[]                = $schema['description'];
+				$schema['description'] = 'Final.';
+
+				return $schema;
+			}
+		);
+
+		foreach ( array( 'Teaser.', '' ) as $answer ) {
+			$callback = static function () use ( $answer ) {
+				return $answer;
+			};
+
+			add_filter( 'saai_glossary_excerpt', $callback );
+			$schema = ( new \SAAI\Knowledge\Glossary_Term() )->json_ld( $post );
+			remove_filter( 'saai_glossary_excerpt', $callback );
+
+			$this->assertSame( 'Final.', $schema['description'] );
+		}
+
+		$this->assertSame( array( 'Teaser.', '' ), $seen );
+	}
+
+	/**
 	 * Structured data output should default to enabled and honor the
 	 * settings option.
 	 */
@@ -285,6 +319,49 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 		$output = ob_get_clean();
 
 		$this->assertSame( '', $output );
+	}
+
+	/**
+	 * A definition can contain other terms' excerpts (the add-on's
+	 * product-glossary block), and a saai_glossary_excerpt callback may run
+	 * those terms' bodies through `the_content`. That inner pass must not
+	 * use up the page's one firing.
+	 */
+	public function test_append_after_definition_hook_ignores_a_glossary_excerpt_callback_applying_the_content() {
+		$other = $this->create_term( array( 'post_content' => 'The other body.' ) );
+		$post  = $this->create_term( array( 'post_content' => 'Definition with [saai_test_excerpt].' ) );
+
+		add_shortcode(
+			'saai_test_excerpt',
+			static function () use ( $other ) {
+				return '(' . apply_filters( 'saai_glossary_excerpt', '', $other ) . ')';
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+		add_action(
+			'saai_glossary_after_definition',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+
+		$this->go_to( get_permalink( $post ) );
+
+		try {
+			$content = $this->render_content_in_the_loop();
+		} finally {
+			remove_shortcode( 'saai_test_excerpt' );
+		}
+
+		$this->assertStringContainsString( 'Definition with (The other body.).', $content );
+		$this->assertStringEndsWith( '[AFTER]', $content );
 	}
 
 	/**
@@ -423,6 +500,41 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 		$this->assertCount( 1, $received );
 		$this->assertSame( $post->ID, $received[0]->ID );
 		$this->assertStringContainsString( 'Definition body.', $output );
+	}
+
+	/**
+	 * A term's body can hold a Post Content block. When a
+	 * saai_glossary_excerpt callback runs that body through `the_content` on
+	 * the term's own page, as for the structured data, the block is the
+	 * outermost one of the page's own post, but it isn't the page's
+	 * definition: the action's output would end up in the description.
+	 */
+	public function test_after_definition_hook_ignores_post_content_in_a_glossary_excerpt_callback() {
+		$post = $this->create_term( array( 'post_content' => 'Definition body.<!-- wp:post-content /-->' ) );
+
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+		add_action(
+			'saai_glossary_after_definition',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+
+		$this->go_to( get_permalink( $post ) );
+		the_post();
+
+		$fired = did_action( 'saai_glossary_after_definition' );
+
+		$this->assertStringNotContainsString( '[AFTER]', $this->glossary_term->json_ld( $post )['description'] );
+		$this->assertSame( $fired, did_action( 'saai_glossary_after_definition' ) );
+		$this->assertStringEndsWith( '[AFTER]', do_blocks( '<!-- wp:post-content /-->' ) );
 	}
 
 	/**
