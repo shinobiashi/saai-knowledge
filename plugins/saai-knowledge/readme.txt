@@ -121,6 +121,7 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 
 = 1.2.0 =
 * Added: a `saai_glossary_excerpt` filter that changes or empties the short definition of a glossary term, both in auto-link tooltips and in the structured data (JSON-LD) of the term's page. If a membership or age-check plugin restricts your terms, developers can use it to show a teaser, or nothing, to visitors who may not read them. Until now that took two different filters. The filter runs each time a page is generated, so the answer can depend on who is viewing; if you use a page cache, make sure it keeps those visitors apart.
+* Fixed: with Polylang, when the language is a directory in the URL, the llms.txt index of every language now opens at its own address, such as `/ja/kb/llms.txt`. Outside the default address (`/kb/llms.txt`, which hasn't changed) it was a "page not found" error. Knowledge Base articles have to be translatable in the Polylang settings.
 
 = 1.1.1 =
 * Fixed: the Markdown version of a page (`?format=markdown`) that contains a synced pattern now has the pattern's current content. After the pattern was edited, crawlers and other clients that send no cookies could keep getting the old text for up to a day.
