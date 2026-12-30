@@ -70,11 +70,11 @@ add_action( 'saai_loaded', function ( $plugin ) {
 - 有料版の定義文も表示のたびに掛けるが、FAQ の回答や Markdown 出力の本文に商品の用語集を置いた場合は、描画した回答・本文ごと最長 1 日キャッシュされる。このキャッシュを使うのは Cookie の無いリクエストだけなので、ログイン中の会員向けの値がほかの人に出ることはない。Cookie によらない区別（IP アドレスなど）は混ざりうる。
 - 検索結果と、SEO プラグインの llms.txt に渡す説明文には掛からない（`get_the_excerpt()` を使う。手動の抜粋が無ければ `the_content` を通る）。
 - 用語は「現在の投稿」とは限らない（ツールチップでは、リンク元の記事が現在の投稿）。`get_the_ID()` ではなく `$term` で判定する。
-- 用語の本文を `the_content` に通して抜粋を作るコールバックは、先に用語を現在の投稿にする（下の例）。しないと、`get_the_ID()` で判定する会員制プラグインはリンク元の記事を見るので、制限が掛からず、本文がそのまま出る。返す前に、タグを除いて文字参照をデコードする（しないと、JSON-LD に `&#8220;` などがそのまま出る）。
+- 用語の本文を `the_content` に通して抜粋を作るコールバックは、先に用語を現在の投稿にする（下の例）。しないと、`get_the_ID()` で判定する会員制プラグインはリンク元の記事を見るので、制限が掛からず、本文がそのまま出る。返す前に、タグを除いて長さを切り、最後に文字参照をデコードする。デコードしないと JSON-LD に `&#8220;` などがそのまま出て、先にデコードすると、本文に文字として書かれた `<br>` などがタグとして消える。
 - パスワード保護された用語のツールチップでは呼ばない（抜粋は空のまま）。本文から抜粋を作るコールバックが、保護された内容を出さないようにするため。用語ページの JSON-LD は、パスワード未入力の閲覧者にはまるごと出ない。
 - `saai_autolink_dictionary` のコールバックが足した、用語でないエントリーでは呼ばない。
 - 順番: ツールチップでは `saai_autolink_dictionary` の後、JSON-LD では `saai_structured_data` の前。JSON-LD で `''` のときも `description` のキーは残る。
-- コールバックの中では、自動リンクは動かず（`process()` は受け取った HTML をそのまま返す）、有料版の定義文は空になり、§4 の `saai_kb_before_article` / `saai_kb_after_article` / `saai_glossary_after_definition` は発火しない。用語の本文を `the_content` に通しても、用語どうしで再帰せず、ページの出力がツールチップに移らない。
+- コールバックの中で用語の本文を `the_content` に通しても、用語どうしで再帰せず、ページの出力も変わらない。その間は、自動リンクは動かず（`process()` は受け取った HTML をそのまま返す）、有料版の定義文は空になる。§4 の `saai_kb_before_article` / `saai_kb_after_article` / `saai_glossary_after_definition` は発火せず、FAQ 一覧は FAQPage の JSON-LD を出さず回答をキャッシュしない。
 
 ```php
 add_filter( 'saai_glossary_excerpt', function ( string $excerpt, WP_Post $term ): string {
@@ -90,9 +90,8 @@ add_filter( 'saai_glossary_excerpt', function ( string $excerpt, WP_Post $term )
         setup_postdata( $previous );
     }
 
-    $text = html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-
-    return wp_html_excerpt( $text, 100, '…' );
+    // Tags go first and entities last, so that a literal "<br>" in the text stays.
+    return html_entity_decode( wp_html_excerpt( $html, 100, '…' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 }, 10, 2 );
 ```
 

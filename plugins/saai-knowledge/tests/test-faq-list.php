@@ -211,6 +211,35 @@ class Test_Faq_List extends WP_UnitTestCase {
 	}
 
 	/**
+	 * What an answer renders to inside a saai_glossary_excerpt callback isn't
+	 * what the page shows (the add-on's definitions are empty there), so it
+	 * must not reach the cache that every cookie-less visitor reads.
+	 */
+	public function test_items_bypasses_answer_cache_inside_a_glossary_excerpt_callback() {
+		add_shortcode(
+			'saai_test_definition',
+			static function () {
+				return doing_filter( 'saai_glossary_excerpt' ) ? '' : 'The definition';
+			}
+		);
+		$faq_id = $this->create_faq( array( 'post_content' => 'Answer: [saai_test_definition]' ) );
+		add_filter(
+			'saai_glossary_excerpt',
+			function () {
+				return wp_strip_all_tags( $this->faq_list->items( array() )[0]['answer'] );
+			}
+		);
+
+		try {
+			$this->assertSame( 'Answer:', trim( apply_filters( 'saai_glossary_excerpt', '' ) ) );
+			$this->assertFalse( get_transient( 'saai_faq_answer_' . $faq_id ) );
+			$this->assertStringContainsString( 'The definition', $this->faq_list->items( array() )[0]['answer'] );
+		} finally {
+			remove_shortcode( 'saai_test_definition' );
+		}
+	}
+
+	/**
 	 * A request carrying any cookie at all — not just a logged-in auth
 	 * cookie — must never read or write the shared answer cache, so a
 	 * viewer-dependent answer (a shortcode reading $_COOKIE, a cart, a
@@ -747,6 +776,27 @@ class Test_Faq_List extends WP_UnitTestCase {
 		// A new main query resets the slot via the registered pre_get_posts hook.
 		$this->go_to( home_url( '/' ) );
 		$this->assertTrue( Faq_List::claim_structured_data_slot( 'sig-b' ) );
+	}
+
+	/**
+	 * A list in a glossary term's body that a saai_glossary_excerpt callback
+	 * renders ends up as plain text, without its JSON-LD. It must leave the
+	 * slot to the page's own list.
+	 */
+	public function test_structured_data_slot_is_not_claimed_inside_a_glossary_excerpt_callback() {
+		$claimed = null;
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt ) use ( &$claimed ) {
+				$claimed = Faq_List::claim_structured_data_slot( 'sig-in-term' );
+
+				return $excerpt;
+			}
+		);
+		apply_filters( 'saai_glossary_excerpt', '' );
+
+		$this->assertFalse( $claimed );
+		$this->assertTrue( Faq_List::claim_structured_data_slot( 'sig-page' ) );
 	}
 
 	/**

@@ -224,10 +224,18 @@ final class Faq_List {
 	 * Claims the request's single FAQPage JSON-LD slot — see
 	 * $structured_data_signature for why a matching signature may reclaim it.
 	 *
+	 * Never claimed inside a saai_glossary_excerpt callback: one that renders
+	 * a term's body keeps the text only, so a list in that body would use up
+	 * the slot and its JSON-LD would be thrown away.
+	 *
 	 * @param string $signature The claiming block's normalized-attribute signature.
 	 * @return bool Whether the caller may emit the structured data.
 	 */
 	public static function claim_structured_data_slot( string $signature ): bool {
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return false;
+		}
+
 		if ( null === self::$structured_data_signature ) {
 			self::$structured_data_signature = $signature;
 
@@ -563,11 +571,15 @@ final class Faq_List {
 	 * to track every referenced wp_block post's own modified time (Codex
 	 * review).
 	 *
+	 * The third is a saai_glossary_excerpt callback that renders a term's
+	 * body with this FAQ in it: the add-on's definitions are empty in there,
+	 * and would stay empty for everyone else.
+	 *
 	 * @param \WP_Post $post The FAQ entry.
 	 * @return string
 	 */
 	private function render_answer( \WP_Post $post ): string {
-		if ( ! empty( $_COOKIE ) || has_block( 'core/block', $post ) ) {
+		if ( ! empty( $_COOKIE ) || has_block( 'core/block', $post ) || doing_filter( 'saai_glossary_excerpt' ) ) {
 			return $this->render_answer_uncached( $post );
 		}
 
