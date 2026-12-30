@@ -191,6 +191,12 @@ final class Glossary_Term {
 			return $content;
 		}
 
+		// A callback rendering the body of a term whose excerpt this page
+		// shows, not the page's own definition.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $content;
+		}
+
 		if ( self::$hook_fired || ! in_the_loop() || ! is_singular( 'saai_glossary' ) ) {
 			return $content;
 		}

@@ -103,6 +103,38 @@ class Test_Faq_Question extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A template can show a glossary term's definition below the answer, and
+	 * a saai_glossary_excerpt callback may run the term's body through
+	 * `the_content`. That pass isn't the answer.
+	 */
+	public function test_json_ld_answer_ignores_a_glossary_excerpt_callback_applying_the_content() {
+		$post = $this->create_faq( array( 'post_content' => 'The real answer.' ) );
+		$term = $this->create_faq(
+			array(
+				'post_type'    => 'saai_glossary',
+				'post_content' => 'The term body.',
+			)
+		);
+
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+
+		$this->go_to( get_permalink( $post ) );
+		the_post();
+		get_the_title();
+		apply_filters( 'the_content', get_the_content() );
+		$this->assertSame( 'The term body.', apply_filters( 'saai_glossary_excerpt', '', $term ) );
+
+		$this->assertSame( 'The real answer.', $this->faq_question->json_ld( $post )['mainEntity']['acceptedAnswer']['text'] );
+	}
+
+	/**
 	 * The answer text must be the same content the visible page shows: a raw
 	 * strip-tags of post_content alone would leave an unexpanded shortcode
 	 * tag as literal text, no longer matching the rendered page.

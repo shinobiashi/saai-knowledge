@@ -665,11 +665,11 @@ class Test_Autolinker extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A callback may run a term's body through `the_content` to pick up what
-	 * a membership plugin makes of it. The page's own post is the current one
-	 * then, so the engine's `the_content` callback would link the terms that
-	 * body mentions and filter their excerpts in turn: two terms mentioning
-	 * each other would recurse without end. It links nothing there instead.
+	 * A callback may run a term's body through `the_content`. Unless it
+	 * makes the term the current post first, that is still the page's own, so
+	 * the engine's `the_content` callback would link the terms that body
+	 * mentions and filter their excerpts in turn: two terms mentioning each
+	 * other would recurse without end. It links nothing there instead.
 	 */
 	public function test_excerpt_filter_callback_can_apply_the_content() {
 		$this->create_term( 'Zqxfirst', array( 'content' => 'The opposite of Zqxsecond.' ) );

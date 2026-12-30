@@ -322,6 +322,49 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A definition can contain other terms' excerpts (the add-on's
+	 * product-glossary block), and a saai_glossary_excerpt callback may run
+	 * those terms' bodies through `the_content`. That inner pass must not
+	 * use up the page's one firing.
+	 */
+	public function test_append_after_definition_hook_ignores_a_glossary_excerpt_callback_applying_the_content() {
+		$other = $this->create_term( array( 'post_content' => 'The other body.' ) );
+		$post  = $this->create_term( array( 'post_content' => 'Definition with [saai_test_excerpt].' ) );
+
+		add_shortcode(
+			'saai_test_excerpt',
+			static function () use ( $other ) {
+				return '(' . apply_filters( 'saai_glossary_excerpt', '', $other ) . ')';
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+		add_action(
+			'saai_glossary_after_definition',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+
+		$this->go_to( get_permalink( $post ) );
+
+		try {
+			$content = $this->render_content_in_the_loop();
+		} finally {
+			remove_shortcode( 'saai_test_excerpt' );
+		}
+
+		$this->assertStringContainsString( 'Definition with (The other body.).', $content );
+		$this->assertStringEndsWith( '[AFTER]', $content );
+	}
+
+	/**
 	 * The hook must not fire for a password-protected term either — an
 	 * add-on's callback (e.g. echoing linked products) must not print right
 	 * after the password form for an unauthenticated visitor.

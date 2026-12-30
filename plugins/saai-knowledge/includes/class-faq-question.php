@@ -471,7 +471,9 @@ final class Faq_Question {
 			return $content;
 		}
 
-		if ( $this->post_content_render_depth > 0 || doing_filter( 'get_the_excerpt' ) ) {
+		// A saai_glossary_excerpt callback renders a glossary term's body, not
+		// the answer.
+		if ( $this->post_content_render_depth > 0 || doing_filter( 'get_the_excerpt' ) || doing_filter( 'saai_glossary_excerpt' ) ) {
 			return $content;
 		}
 

@@ -315,10 +315,10 @@ final class Autolinker {
 	 *
 	 * Skipped for the same reason inside a saai_glossary_excerpt callback,
 	 * whoever applies that filter. A callback that runs a term's body through
-	 * `the_content`, to pick up a membership plugin's teaser, gets here with
-	 * the page's own post as the current one. The links would be lost, as an
-	 * excerpt is plain text, and their excerpts would go through the same
-	 * callback: two terms that mention each other would never end.
+	 * `the_content` gets here with the page's own post as the current one,
+	 * unless it sets the term first. The links would be lost, as an excerpt
+	 * is plain text, and their excerpts would go through the same callback:
+	 * two terms that mention each other would never end.
 	 *
 	 * @param string               $html    HTML to auto-link.
 	 * @param array<string, mixed> $context Context: `post_id` (int, optional) and

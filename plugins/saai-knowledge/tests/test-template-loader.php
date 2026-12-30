@@ -1283,6 +1283,101 @@ class Test_Template_Loader extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A saai_glossary_excerpt callback may run a term's body through
+	 * `the_content` (docs/DESIGN-HOOKS-API.md section 3.2). The engine calls
+	 * it from its own the_content callback, between the two that wrap the
+	 * article, so that inner pass must not take the article's buffered
+	 * output: it would move from the page into the tooltip.
+	 */
+	public function test_kb_article_content_hooks_survive_a_glossary_excerpt_callback_applying_the_content() {
+		self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_glossary',
+				'post_title'   => 'Zqx',
+				'post_content' => 'The term body.',
+			)
+		);
+		$post_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_kb',
+				'post_content' => 'This mentions Zqx directly.',
+			)
+		);
+		$this->go_to( get_permalink( $post_id ) );
+		the_post();
+
+		add_action(
+			'saai_kb_before_article',
+			static function () {
+				echo '[BEFORE]';
+			}
+		);
+		add_action(
+			'saai_kb_after_article',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+
+		$output = apply_filters( 'the_content', get_the_content() ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- 'the_content' is WordPress core's own hook name, not this plugin's.
+
+		$this->assertStringContainsString( 'data-saai-tooltip="The term body."', $output );
+		$this->assertStringStartsWith( '[BEFORE]', $output );
+		$this->assertStringEndsWith( '[AFTER]', $output );
+	}
+
+	/**
+	 * The same callback run in the Loop before the article body, by a
+	 * template that shows a term's definition above it, must not use up the
+	 * article's one firing either.
+	 */
+	public function test_kb_article_content_hooks_ignore_a_glossary_excerpt_callback_before_the_article() {
+		$term    = self::factory()->post->create_and_get(
+			array(
+				'post_type'    => 'saai_glossary',
+				'post_content' => 'The term body.',
+			)
+		);
+		$post_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_kb',
+				'post_content' => 'The article body.',
+			)
+		);
+		$this->go_to( get_permalink( $post_id ) );
+		the_post();
+
+		add_action(
+			'saai_kb_before_article',
+			static function () {
+				echo '[BEFORE]';
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+
+		$fired = did_action( 'saai_kb_before_article' );
+
+		$this->assertSame( 'The term body.', apply_filters( 'saai_glossary_excerpt', '', $term ) );
+		$this->assertSame( $fired, did_action( 'saai_kb_before_article' ) );
+		$this->assertStringStartsWith( '[BEFORE]', apply_filters( 'the_content', get_the_content() ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- 'the_content' is WordPress core's own hook name, not this plugin's.
+	}
+
+	/**
 	 * An SEO plugin, cache warmer, or similar callback deriving something
 	 * (e.g. a meta description) from get_the_content() ahead of the main
 	 * template — typically during wp_head, before the main query's Loop has

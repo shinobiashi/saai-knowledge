@@ -356,10 +356,19 @@ final class Product_Sections {
 	 * from 1.2.0. It's applied here whatever the free plugin's version, so a
 	 * site that hides a term's excerpt doesn't show it on a product page.
 	 *
+	 * Empty inside a callback of that filter: one that renders a term's body
+	 * gets here again when the body lists the same product's terms, and would
+	 * never end. The unfiltered text would be no answer, as the callback may
+	 * be there to hide it.
+	 *
 	 * @param \WP_Post $term The glossary term post.
 	 * @return string May be empty.
 	 */
 	private function definition( \WP_Post $term ): string {
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return '';
+		}
+
 		$definition = $this->unfiltered_definition( $term );
 
 		/** This filter is documented in the free plugin's includes/class-plain-excerpt.php */

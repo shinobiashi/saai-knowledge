@@ -537,6 +537,35 @@ class Test_Woo_Product_Sections extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A saai_glossary_excerpt callback may render a term's body, and that
+	 * body can hold the list of the same product's terms. The inner list's
+	 * definitions are empty instead of going through the callback again,
+	 * which would never end.
+	 */
+	public function test_glossary_definitions_inside_an_excerpt_callback_are_empty() {
+		$product = $this->create_product();
+		$this->link( $this->create_content( 'saai_glossary', 'Term', array( 'post_excerpt' => 'Stored.' ) ), $product );
+
+		$calls = 0;
+		$inner = null;
+		add_filter(
+			'saai_glossary_excerpt',
+			function () use ( $product, &$calls, &$inner ) {
+				// Once only, so that a regression fails instead of recursing.
+				if ( 1 === ++$calls ) {
+					$inner = $this->sections->glossary_entries( $product );
+				}
+
+				return 'Teaser.';
+			}
+		);
+
+		$this->assertSame( array( 'Teaser.' ), wp_list_pluck( $this->sections->glossary_entries( $product ), 'definition' ) );
+		$this->assertSame( array( '' ), wp_list_pluck( $inner, 'definition' ) );
+		$this->assertSame( 1, $calls );
+	}
+
+	/**
 	 * The linked posts are primed in one go: listing three costs no more
 	 * queries than listing one.
 	 */
