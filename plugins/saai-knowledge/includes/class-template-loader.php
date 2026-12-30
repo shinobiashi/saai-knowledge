@@ -1179,6 +1179,12 @@ final class Template_Loader {
 			return $pre_render;
 		}
 
+		// A Post Content block in a glossary term's body that a callback is
+		// rendering, not the article: see wrap_kb_article_content_classic().
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $pre_render;
+		}
+
 		if ( ! is_singular( 'saai_kb' ) || get_queried_object_id() !== get_the_ID() ) {
 			return $pre_render;
 		}

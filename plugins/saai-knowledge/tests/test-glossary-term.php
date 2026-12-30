@@ -503,6 +503,41 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A term's body can hold a Post Content block. When a
+	 * saai_glossary_excerpt callback runs that body through `the_content` on
+	 * the term's own page, as for the structured data, the block is the
+	 * outermost one of the page's own post, but it isn't the page's
+	 * definition: the action's output would end up in the description.
+	 */
+	public function test_after_definition_hook_ignores_post_content_in_a_glossary_excerpt_callback() {
+		$post = $this->create_term( array( 'post_content' => 'Definition body.<!-- wp:post-content /-->' ) );
+
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+		add_action(
+			'saai_glossary_after_definition',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+
+		$this->go_to( get_permalink( $post ) );
+		the_post();
+
+		$fired = did_action( 'saai_glossary_after_definition' );
+
+		$this->assertStringNotContainsString( '[AFTER]', $this->glossary_term->json_ld( $post )['description'] );
+		$this->assertSame( $fired, did_action( 'saai_glossary_after_definition' ) );
+		$this->assertStringEndsWith( '[AFTER]', do_blocks( '<!-- wp:post-content /-->' ) );
+	}
+
+	/**
 	 * The block-theme path must not print an add-on's output right after a
 	 * protected term's rendered password form either — same reasoning as
 	 * test_append_after_definition_hook_does_not_fire_for_password_protected_terms().

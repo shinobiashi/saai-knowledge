@@ -78,16 +78,27 @@ add_action( 'saai_loaded', function ( $plugin ) {
 
 ```php
 add_filter( 'saai_glossary_excerpt', function ( string $excerpt, WP_Post $term ): string {
-    $previous        = $GLOBALS['post'] ?? null;
-    $GLOBALS['post'] = $term;
-    setup_postdata( $term );
+    $previous = array();
 
-    $html = apply_filters( 'the_content', $term->post_content );
+    // $post, and what setup_postdata() changes.
+    foreach ( array( 'post', 'id', 'authordata', 'currentday', 'currentmonth', 'page', 'pages', 'multipage', 'more', 'numpages' ) as $name ) {
+        $previous[ $name ] = $GLOBALS[ $name ] ?? null;
+    }
 
-    $GLOBALS['post'] = $previous;
+    try {
+        $GLOBALS['post'] = $term;
+        setup_postdata( $term );
 
-    if ( $previous instanceof WP_Post ) {
-        setup_postdata( $previous );
+        $html = apply_filters( 'the_content', $term->post_content );
+    } finally {
+        // Fires `the_post` again, which brings back WooCommerce's $product.
+        if ( $previous['post'] instanceof WP_Post ) {
+            setup_postdata( $previous['post'] );
+        }
+
+        foreach ( $previous as $name => $value ) {
+            $GLOBALS[ $name ] = $value;
+        }
     }
 
     // Tags go first and entities last, so that a literal "<br>" in the text stays.

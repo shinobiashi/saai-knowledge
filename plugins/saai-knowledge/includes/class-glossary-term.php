@@ -328,6 +328,11 @@ final class Glossary_Term {
 			return $block_content;
 		}
 
+		// Same reasoning as append_after_definition_hook()'s equivalent guard.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return $block_content;
+		}
+
 		if ( ! is_singular( 'saai_glossary' ) || get_queried_object_id() !== get_the_ID() ) {
 			return $block_content;
 		}

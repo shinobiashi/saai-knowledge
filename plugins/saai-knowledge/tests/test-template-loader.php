@@ -784,6 +784,57 @@ class Test_Template_Loader extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The block-theme counterpart to the classic tests below: a Post Content
+	 * block in a term's body, which a saai_glossary_excerpt callback renders
+	 * before the article, must not use up the article's one firing.
+	 */
+	public function test_kb_article_hooks_ignore_post_content_in_a_glossary_excerpt_callback() {
+		$term    = self::factory()->post->create_and_get(
+			array(
+				'post_type'    => 'saai_glossary',
+				'post_content' => 'The term body.<!-- wp:post-content /-->',
+			)
+		);
+		$post_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'saai_kb',
+				'post_content' => 'The article body.',
+			)
+		);
+		$this->go_to( get_permalink( $post_id ) );
+		the_post();
+
+		add_action(
+			'saai_kb_before_article',
+			static function () {
+				echo '[BEFORE]';
+			}
+		);
+		add_action(
+			'saai_kb_after_article',
+			static function () {
+				echo '[AFTER]';
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) );
+			},
+			10,
+			2
+		);
+
+		$excerpt = apply_filters( 'saai_glossary_excerpt', '', $term );
+		$output  = do_blocks( '<!-- wp:post-content /-->' );
+
+		$this->assertStringNotContainsString( '[BEFORE]', $excerpt );
+		$this->assertStringNotContainsString( '[AFTER]', $excerpt );
+		$this->assertStringStartsWith( '[BEFORE]', $output );
+		$this->assertStringEndsWith( '[AFTER]', $output );
+	}
+
+	/**
 	 * The documented saai_kb_before_article/saai_kb_after_article insertion
 	 * points (docs/DESIGN-HOOKS-API.md section 4) must actually fire around
 	 * the block-theme article body, with the viewed KB post passed through.
