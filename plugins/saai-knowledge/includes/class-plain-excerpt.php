@@ -13,7 +13,8 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Builds the plain-text excerpt shared by the auto-link tooltip
  * (Autolinker::entry_excerpt()) and the DefinedTerm JSON-LD description
- * (Glossary_Term::description()).
+ * (Glossary_Term::description()), and applies the public filter both go
+ * through on output.
  *
  * Deliberately not wp_trim_words(): core counts by the site language's word
  * count type, which a locale such as `ja` sets to characters. On such a
@@ -71,6 +72,47 @@ final class Plain_Excerpt {
 	 */
 	public static function for_post( \WP_Post $post ): string {
 		return has_excerpt( $post ) ? self::plain_text( get_the_excerpt( $post ) ) : self::trim_words( $post->post_content );
+	}
+
+	/**
+	 * Runs an excerpt that is about to be output through the public
+	 * saai_glossary_excerpt filter (Issue #138).
+	 *
+	 * Separate from for_post() because the tooltip's excerpt comes out of a
+	 * dictionary every visitor shares: Autolinker caches what for_post()
+	 * returns, and calls this for each page view, so that a callback may
+	 * answer differently per visitor.
+	 *
+	 * @param string   $excerpt The excerpt, as plain text.
+	 * @param \WP_Post $term    The glossary term it describes.
+	 * @return string Plain text, not HTML: escape it for wherever it's output.
+	 */
+	public static function filter( string $excerpt, \WP_Post $term ): string {
+		/**
+		 * Filters the plain-text excerpt of a glossary term, wherever the
+		 * plugin shows one: the auto-link tooltip, the description in the
+		 * term page's DefinedTerm structured data, and, with SAAI Knowledge
+		 * for WooCommerce, the definition on a product page.
+		 *
+		 * The excerpt is the term's manual excerpt, or else the beginning of
+		 * its stored body, which `the_content` callbacks haven't seen. A
+		 * plugin that restricts who may read a term can return a teaser, or
+		 * an empty string to show no excerpt. The result is never cached, so
+		 * it may depend on the current visitor.
+		 *
+		 * The term isn't necessarily the current post: use $term rather than
+		 * get_the_ID(). Not called for a password-protected term's tooltip,
+		 * which stays empty.
+		 *
+		 * @since 1.2.0
+		 *
+		 * @param string   $excerpt Plain text, not HTML; it's escaped on output.
+		 * @param \WP_Post $term    The glossary term.
+		 */
+		$filtered = apply_filters( 'saai_glossary_excerpt', $excerpt, $term );
+
+		// @phpstan-ignore ternary.elseUnreachable (PHPStan trusts the docblock @param type above, but a third-party saai_glossary_excerpt callback can violate it at runtime.)
+		return is_string( $filtered ) ? $filtered : $excerpt;
 	}
 
 	/**

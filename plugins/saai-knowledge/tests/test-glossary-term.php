@@ -172,6 +172,40 @@ class Test_Glossary_Term extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A saai_structured_data callback gets the description that
+	 * saai_glossary_excerpt returned, and has the last word. An emptied
+	 * description keeps its key, so such a callback can read it.
+	 */
+	public function test_json_ld_description_goes_through_the_excerpt_filter_first() {
+		$post = $this->create_term( array( 'post_excerpt' => 'Stored.' ) );
+		$seen = array();
+
+		add_filter(
+			'saai_structured_data',
+			static function ( $schema ) use ( &$seen ) {
+				$seen[]                = $schema['description'];
+				$schema['description'] = 'Final.';
+
+				return $schema;
+			}
+		);
+
+		foreach ( array( 'Teaser.', '' ) as $answer ) {
+			$callback = static function () use ( $answer ) {
+				return $answer;
+			};
+
+			add_filter( 'saai_glossary_excerpt', $callback );
+			$schema = ( new \SAAI\Knowledge\Glossary_Term() )->json_ld( $post );
+			remove_filter( 'saai_glossary_excerpt', $callback );
+
+			$this->assertSame( 'Final.', $schema['description'] );
+		}
+
+		$this->assertSame( array( 'Teaser.', '' ), $seen );
+	}
+
+	/**
 	 * Structured data output should default to enabled and honor the
 	 * settings option.
 	 */

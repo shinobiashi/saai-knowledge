@@ -57,7 +57,8 @@ final class Autolinker {
 
 	/**
 	 * Bumped whenever the shape of the value cache_key() is used for
-	 * (currently `[ 'html' => string, 'has_links' => bool ]`) changes.
+	 * (currently `[ 'html' => string, 'excerpts' => array<int, string> ]`,
+	 * see fill_excerpts()) changes.
 	 * Folded into the key itself rather than just handled by the is_array()
 	 * check in process() so a rolling deploy/rollback behind a shared
 	 * persistent object cache can't have old- and new-code requests
@@ -68,7 +69,7 @@ final class Autolinker {
 	 *
 	 * @var string
 	 */
-	private const CACHE_SCHEMA_VERSION = '2';
+	private const CACHE_SCHEMA_VERSION = '3';
 
 	/**
 	 * Maximum number of match patterns (title + synonyms, across all terms)
@@ -129,11 +130,11 @@ final class Autolinker {
 	 * Whether process() has returned HTML containing at least one term link
 	 * during the current request, checked by Tooltip::render() to decide
 	 * whether the singleton tooltip element and its script module are
-	 * needed. Set from the real link count replace_in_html() computes on a
-	 * fresh build, or from the `has_links` flag stored alongside the cached
-	 * HTML on a cache hit — never derived by inspecting rendered HTML text,
-	 * so it can't be fooled by content that merely quotes the anchor
-	 * markup (e.g. a documentation example).
+	 * needed. Set from the terms replace_in_html() really linked, collected
+	 * on a fresh build and stored alongside the cached HTML for a cache hit —
+	 * never derived by inspecting rendered HTML text, so it can't be fooled
+	 * by content that merely quotes the anchor markup (e.g. a documentation
+	 * example).
 	 *
 	 * @var bool
 	 */
@@ -312,6 +313,13 @@ final class Autolinker {
 	 * guarantees a reentrant call has zero side effects, independent of
 	 * whatever any downstream filter chooses to do.
 	 *
+	 * Skipped for the same reason inside a saai_glossary_excerpt callback,
+	 * whoever applies that filter. A callback that runs a term's body through
+	 * `the_content`, to pick up a membership plugin's teaser, gets here with
+	 * the page's own post as the current one. The links would be lost, as an
+	 * excerpt is plain text, and their excerpts would go through the same
+	 * callback: two terms that mention each other would never end.
+	 *
 	 * @param string               $html    HTML to auto-link.
 	 * @param array<string, mixed> $context Context: `post_id` (int, optional) and
 	 *                                      `post_type` (string, optional). Passed through
@@ -322,6 +330,7 @@ final class Autolinker {
 		if (
 			'' === $html ||
 			$this->building_dictionary ||
+			doing_filter( 'saai_glossary_excerpt' ) ||
 			( doing_filter( 'get_the_excerpt' ) && $this->is_inside_wp_trim_excerpt() )
 		) {
 			return $html;
@@ -399,19 +408,18 @@ final class Autolinker {
 		$cache_key = $this->cache_key( $html, $post, $context );
 		$cached    = wp_cache_get( $cache_key, self::CACHE_GROUP );
 
-		if ( is_array( $cached ) && isset( $cached['html'] ) && is_string( $cached['html'] ) ) {
-			$result    = $cached['html'];
-			$has_links = ! empty( $cached['has_links'] );
+		if ( is_array( $cached ) && isset( $cached['html'], $cached['excerpts'] ) && is_string( $cached['html'] ) && is_array( $cached['excerpts'] ) ) {
+			$result   = $cached['html'];
+			$excerpts = $cached['excerpts'];
 		} else {
-			$link_count = 0;
-			$result     = $this->replace_in_html( $html, $entries, $link_count );
-			$has_links  = $link_count > 0;
+			$excerpts = array();
+			$result   = $this->replace_in_html( $html, $entries, $excerpts );
 
 			wp_cache_set(
 				$cache_key,
 				array(
-					'html'      => $result,
-					'has_links' => $has_links,
+					'html'     => $result,
+					'excerpts' => $excerpts,
 				),
 				self::CACHE_GROUP,
 				HOUR_IN_SECONDS
@@ -422,9 +430,83 @@ final class Autolinker {
 		// above, rather than duplicating the `= true` write in each branch.
 		// Never flips a true back to false: has_rendered_links() only needs
 		// to know whether ANY call this request produced a link.
-		$this->has_rendered_links = $this->has_rendered_links || $has_links;
+		$this->has_rendered_links = $this->has_rendered_links || array() !== $excerpts;
 
-		return $result;
+		return $this->fill_excerpts( $result, $excerpts );
+	}
+
+	/**
+	 * Puts the linked terms' excerpts into the anchors build_anchor() left an
+	 * excerpt_token() in.
+	 *
+	 * Done on every call, after the render-result cache, because the public
+	 * saai_glossary_excerpt filter may answer differently per visitor (a
+	 * membership plugin showing a teaser to everyone else, say). Neither that
+	 * cache nor the dictionary may hold its result: both are shared by every
+	 * visitor, and the dictionary has no expiry, so a callback added later
+	 * would have no effect until a term is saved.
+	 *
+	 * @param string             $html     HTML from replace_in_html(), fresh or cached.
+	 * @param array<int, string> $excerpts Linked term post ID => its unfiltered plain-text excerpt.
+	 * @return string
+	 */
+	private function fill_excerpts( string $html, array $excerpts ): string {
+		if ( ! $excerpts ) {
+			return $html;
+		}
+
+		// Without a callback there's no need to load the terms' posts.
+		if ( has_filter( 'saai_glossary_excerpt' ) ) {
+			$excerpts = $this->filter_excerpts( $excerpts );
+		}
+
+		$replacements = array();
+
+		foreach ( $excerpts as $post_id => $excerpt ) {
+			$replacements[ $this->excerpt_token( $post_id ) ] = esc_attr( $excerpt );
+		}
+
+		return strtr( $html, $replacements );
+	}
+
+	/**
+	 * Applies the saai_glossary_excerpt filter to the linked terms' excerpts.
+	 *
+	 * Two kinds of entries keep what they have, without the filter being
+	 * called. A password-protected term's excerpt is empty (see
+	 * entry_excerpt()), and a callback that builds a teaser from the term's
+	 * body would bring back what the password protects. And an entry a
+	 * saai_autolink_dictionary callback injected may not point to a glossary
+	 * term at all, which the filter promises its callbacks.
+	 *
+	 * @param array<int, string> $excerpts Term post ID => plain-text excerpt.
+	 * @return array<int, string>
+	 */
+	private function filter_excerpts( array $excerpts ): array {
+		// One query for all of them rather than one per get_post() below.
+		_prime_post_caches( array_keys( $excerpts ), false, false );
+
+		foreach ( $excerpts as $post_id => $excerpt ) {
+			$term = get_post( $post_id );
+
+			if ( $term instanceof \WP_Post && 'saai_glossary' === $term->post_type && '' === $term->post_password ) {
+				$excerpts[ $post_id ] = Plain_Excerpt::filter( $excerpt, $term );
+			}
+		}
+
+		return $excerpts;
+	}
+
+	/**
+	 * The placeholder standing in for a linked term's excerpt until
+	 * fill_excerpts() replaces it. Delimited like stash_raw_blocks()'s
+	 * placeholders, but never equal to one: those have a digit after "SAAI".
+	 *
+	 * @param int $post_id The term's post ID.
+	 * @return string
+	 */
+	private function excerpt_token( int $post_id ): string {
+		return "\x01SAAIT" . $post_id . "\x02";
 	}
 
 	/**
@@ -746,7 +828,8 @@ final class Autolinker {
 	/**
 	 * A plain-text tooltip excerpt for a term: its excerpt if set, otherwise
 	 * the first words of its definition body. Shared with
-	 * Glossary_Term::description() through Plain_Excerpt.
+	 * Glossary_Term::description() through Plain_Excerpt. Not yet run through
+	 * the saai_glossary_excerpt filter: see fill_excerpts().
 	 *
 	 * Empty for a password-protected term, whether or not the visitor whose
 	 * request builds the dictionary has entered the password: the dictionary
@@ -954,20 +1037,20 @@ final class Autolinker {
 	 * with term links. Fails safe: any preg error at any stage discards the
 	 * partial result and returns the original, untouched HTML.
 	 *
-	 * @param string                           $html       HTML to auto-link.
-	 * @param array<int, array<string, mixed>> $entries    Dictionary entries.
-	 * @param int                              $link_count Out param: set to the number of
-	 *                                                      term links actually inserted (0 on
-	 *                                                      any early/fail-safe return, since
-	 *                                                      those return $html untouched). Lets
-	 *                                                      process() learn whether a link was
-	 *                                                      produced without re-scanning the
-	 *                                                      returned HTML for a marker string.
-	 * @return string
+	 * @param string                           $html     HTML to auto-link.
+	 * @param array<int, array<string, mixed>> $entries  Dictionary entries.
+	 * @param array<int, string>               $excerpts Out param: set to the excerpt of each
+	 *                                                   term actually linked, by post ID (empty
+	 *                                                   on any early/fail-safe return, since
+	 *                                                   those return $html untouched). Lets
+	 *                                                   process() learn whether a link was
+	 *                                                   produced without re-scanning the
+	 *                                                   returned HTML for a marker string.
+	 * @return string The HTML, with an excerpt_token() in each link: pass it to fill_excerpts().
 	 */
-	private function replace_in_html( string $html, array $entries, int &$link_count ): string {
-		$link_count = 0;
-		$compiled   = $this->compiled_groups_for( $entries );
+	private function replace_in_html( string $html, array $entries, array &$excerpts ): string {
+		$excerpts = array();
+		$compiled = $this->compiled_groups_for( $entries );
 
 		if ( ! $compiled ) {
 			return $html;
@@ -1035,7 +1118,7 @@ final class Autolinker {
 			return $html;
 		}
 
-		$link_count = $link_state['count'];
+		$excerpts = $link_state['used'];
 
 		return $this->unstash( $output, $stashed );
 	}
@@ -1294,7 +1377,7 @@ final class Autolinker {
 	 * @param string                                                             $segment    Plain-text segment.
 	 * @param array<string, array{regex: string, entry_map: array<string, int>}> $compiled   Compiled match groups.
 	 * @param array<int, array<string, mixed>>                                   $entries    Dictionary entries.
-	 * @param array{used: array<int, bool>, count: int}                          $link_state Cross-segment first-occurrence/max-link state, passed by reference.
+	 * @param array{used: array<int, string>, count: int}                        $link_state Cross-segment first-occurrence/max-link state, passed by reference. `used` holds each linked term's excerpt by post ID.
 	 * @param int                                                                $max_links  Maximum links per post.
 	 * @return string
 	 */
@@ -1421,7 +1504,7 @@ final class Autolinker {
 				'entry' => $entry,
 			);
 
-			$link_state['used'][ $entry['post_id'] ] = true;
+			$link_state['used'][ $entry['post_id'] ] = $entry['excerpt'];
 			++$link_state['count'];
 		}
 
@@ -1534,12 +1617,16 @@ final class Autolinker {
 	 * own store() call and TOOLTIP_ID constant still have to match them by
 	 * hand (a JS build can't reference a PHP const); nothing keeps those in
 	 * sync if either changes. has_rendered_links() is tracked separately
-	 * from real replace_in_html() link counts — see process().
+	 * from the terms replace_in_html() really linked — see process().
 	 *
 	 * aria-expanded="false" is the anchor's baseline: view.js's show()/
 	 * hideTooltip() flip it to "true"/remove it at runtime, but without a
 	 * baseline here a screen reader has no expanded/collapsed state to
 	 * announce for an anchor tabbed to before it's ever been hovered/tapped.
+	 *
+	 * data-saai-tooltip gets a placeholder here, not the excerpt itself: the
+	 * returned markup is cached, and the excerpt may not be. See
+	 * fill_excerpts(), which also escapes it.
 	 *
 	 * @param array<string, mixed> $entry        The matched dictionary entry.
 	 * @param string               $matched_text The original text to keep as the link's visible text.
@@ -1550,7 +1637,7 @@ final class Autolinker {
 			'<a href="%1$s" class="saai-term" data-wp-interactive="%5$s" data-wp-init="callbacks.initTooltipListeners" data-wp-on--mouseenter="actions.show" data-wp-on--focus="actions.show" data-wp-on--mouseleave="actions.hide" data-wp-on--blur="actions.hide" data-wp-on--touchstart="actions.handleTouchStart" data-wp-on--click="actions.handleClick" data-saai-term-id="%2$d" data-saai-tooltip="%3$s" aria-describedby="%6$s" aria-expanded="false">%4$s</a>',
 			esc_url( $entry['url'] ),
 			(int) $entry['post_id'],
-			esc_attr( $entry['excerpt'] ),
+			$this->excerpt_token( (int) $entry['post_id'] ),
 			$matched_text,
 			Tooltip::MODULE_ID,
 			esc_attr( Tooltip::ELEMENT_ID )

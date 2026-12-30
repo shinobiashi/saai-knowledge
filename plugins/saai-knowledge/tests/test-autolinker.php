@@ -457,6 +457,315 @@ class Test_Autolinker extends WP_UnitTestCase {
 	}
 
 	/**
+	 * One saai_glossary_excerpt callback changes, or empties, both the
+	 * tooltip and the DefinedTerm description of a term (Issue #138). It gets
+	 * the plain-text excerpt and the term, whether the excerpt is a manual one
+	 * or comes from the body. A value that isn't a string is ignored.
+	 */
+	public function test_excerpt_filter_changes_both_the_tooltip_and_the_json_ld() {
+		$sources  = array(
+			'body'   => array( 'content' => '<p>Members &amp; staff only.</p>' ),
+			'manual' => array( 'excerpt' => 'Members &amp; staff only.' ),
+		);
+		$answers  = array(
+			'changed'      => array( 'A public "teaser" <b>.', 'A public "teaser" <b>.' ),
+			'emptied'      => array( '', '' ),
+			'not a string' => array( array( 'nope' ), 'Members & staff only.' ),
+			'null'         => array( null, 'Members & staff only.' ),
+		);
+		$glossary = new \SAAI\Knowledge\Glossary_Term();
+
+		foreach ( $sources as $source => $args ) {
+			$term_id = $this->create_term( 'Zqx' . $source, $args );
+
+			foreach ( $answers as $label => list( $answer, $expected ) ) {
+				$calls    = array();
+				$callback = static function ( $excerpt, $term ) use ( $answer, &$calls ) {
+					$calls[] = array( $excerpt, $term instanceof \WP_Post ? $term->ID : null );
+
+					return $answer;
+				};
+
+				add_filter( 'saai_glossary_excerpt', $callback, 10, 2 );
+
+				try {
+					$html   = $this->autolinker->process( "This mentions Zqx$source directly." );
+					$schema = $glossary->json_ld( get_post( $term_id ) );
+				} finally {
+					remove_filter( 'saai_glossary_excerpt', $callback, 10 );
+				}
+
+				$this->assertStringContainsString( 'data-saai-tooltip="' . esc_attr( $expected ) . '"', $html, "$source, $label" );
+				$this->assertSame( $expected, $schema['description'], "$source, $label" );
+				$this->assertSame( array_fill( 0, 2, array( 'Members & staff only.', $term_id ) ), $calls, "$source, $label" );
+			}
+		}
+	}
+
+	/**
+	 * Without a saai_glossary_excerpt callback, nothing of the placeholder
+	 * the excerpt travels through is left in the HTML, on a fresh build or a
+	 * cache hit, and the terms' posts aren't loaded.
+	 */
+	public function test_tooltip_excerpt_is_filled_in_without_a_filter() {
+		$ids  = array( $this->create_term( 'Zqxone', array( 'excerpt' => 'First "one".' ) ), $this->create_term( 'Zqxtwo', array( 'excerpt' => '' ) ) );
+		$html = 'Zqxone and Zqxtwo.<script>var a = "Zqxone";</script><!-- Zqxtwo -->';
+
+		$fresh = $this->autolinker->process( $html );
+
+		foreach ( $ids as $id ) {
+			clean_post_cache( $id );
+		}
+
+		$queries = get_num_queries();
+		$cached  = $this->autolinker->process( $html );
+
+		$this->assertSame( $queries, get_num_queries() );
+		$this->assertSame( $fresh, $cached );
+		$this->assertStringContainsString( 'data-saai-tooltip="First &quot;one&quot;."', $fresh );
+		$this->assertStringContainsString( 'data-saai-tooltip="A definition long enough', $fresh );
+		$this->assertStringContainsString( '<script>var a = "Zqxone";</script><!-- Zqxtwo -->', $fresh );
+		$this->assertDoesNotMatchRegularExpression( '/[\x01\x02]/', $fresh );
+	}
+
+	/**
+	 * The filter's result is in neither the persisted dictionary nor the
+	 * object cache: a callback added after both are warm applies to the next
+	 * view, one that answers per visitor never gives a visitor another's
+	 * answer, and removing it brings the excerpt back.
+	 */
+	public function test_excerpt_filter_result_is_never_cached() {
+		$this->create_term( 'Zqx', array( 'excerpt' => 'For members.' ) );
+
+		$post_id = $this->create_kb_post( 'placeholder' );
+		$html    = 'This mentions Zqx directly.';
+		$context = array(
+			'post_id'   => $post_id,
+			'post_type' => 'saai_kb',
+		);
+		$tooltip = function () use ( $html, $context ): string {
+			// Another instance, as another request would have.
+			$result = ( new \SAAI\Knowledge\Autolinker() )->process( $html, $context );
+
+			return 1 === preg_match( '/data-saai-tooltip="([^"]*)"/', $result, $matches ) ? $matches[1] : 'no link';
+		};
+
+		$this->assertSame( 'For members.', $tooltip(), 'Warms the dictionary and the processed HTML.' );
+
+		$callback = static function ( $excerpt ) {
+			return is_user_logged_in() ? $excerpt : 'Please log in.';
+		};
+
+		add_filter( 'saai_glossary_excerpt', $callback );
+
+		$this->assertSame( 'Please log in.', $tooltip(), 'A callback added later.' );
+
+		wp_set_current_user( self::factory()->user->create() );
+		$this->assertSame( 'For members.', $tooltip(), 'A member, after a visitor.' );
+
+		wp_set_current_user( 0 );
+		$this->assertSame( 'Please log in.', $tooltip(), 'A visitor, after a member.' );
+
+		// The same with nothing cached, so that the filtered request is the
+		// one that builds everything.
+		delete_option( 'saai_autolink_dict' );
+		wp_cache_flush();
+		$this->assertSame( 'Please log in.', $tooltip(), 'A visitor builds the dictionary.' );
+		$this->assertSame( 'For members.', get_option( 'saai_autolink_dict' )['entries'][0]['excerpt'] );
+
+		remove_filter( 'saai_glossary_excerpt', $callback );
+		$this->assertSame( 'For members.', $tooltip(), 'The callback is gone.' );
+	}
+
+	/**
+	 * The filter isn't called for a password-protected term's tooltip, so a
+	 * callback that builds a teaser from the body can't bring back what the
+	 * password protects, nor for an entry that isn't a glossary term.
+	 */
+	public function test_excerpt_filter_skips_protected_terms_and_injected_entries() {
+		$protected = self::factory()->post->create(
+			array(
+				'post_type'     => 'saai_glossary',
+				'post_status'   => 'publish',
+				'post_title'    => 'Zqxsecret',
+				'post_password' => 'secret',
+				'post_content'  => 'A secret definition.',
+			)
+		);
+		update_post_meta( $protected, \SAAI\Knowledge\Post_Meta::SYNONYMS, 'Zqxprotected' );
+		$page = self::factory()->post->create( array( 'post_type' => 'page' ) );
+
+		add_filter(
+			'saai_autolink_dictionary',
+			static function ( $entries ) use ( $page ) {
+				foreach ( array(
+					'Zqxpage' => $page,
+					'Zqxgone' => 999999,
+				) as $pattern => $id ) {
+					$entries[] = array(
+						'post_id'  => $id,
+						'url'      => 'https://example.com/' . $pattern,
+						'label'    => $pattern,
+						'patterns' => array( $pattern ),
+						'excerpt'  => "About $pattern.",
+					);
+				}
+
+				return $entries;
+			}
+		);
+
+		$calls = 0;
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) use ( &$calls ) {
+				++$calls;
+
+				return wp_strip_all_tags( $term->post_content );
+			},
+			10,
+			2
+		);
+
+		$result = $this->autolinker->process( 'Zqxprotected, Zqxpage and Zqxgone.' );
+
+		$this->assertSame( 0, $calls );
+		$this->assertStringNotContainsString( 'secret definition', $result );
+		$this->assertStringContainsString( 'data-saai-tooltip=""', $result );
+		$this->assertStringContainsString( 'data-saai-tooltip="About Zqxpage."', $result );
+		$this->assertStringContainsString( 'data-saai-tooltip="About Zqxgone."', $result );
+	}
+
+	/**
+	 * The tooltip's excerpt goes through saai_autolink_dictionary first:
+	 * saai_glossary_excerpt gets what that returned, and has the last word.
+	 */
+	public function test_excerpt_filter_runs_after_the_dictionary_filter() {
+		$this->create_term( 'Zqx', array( 'excerpt' => 'Stored.' ) );
+
+		add_filter(
+			'saai_autolink_dictionary',
+			static function ( $entries ) {
+				$entries[0]['excerpt'] = 'From the dictionary filter.';
+
+				return $entries;
+			}
+		);
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt ) {
+				return "[$excerpt]";
+			}
+		);
+
+		$this->assertStringContainsString(
+			'data-saai-tooltip="[From the dictionary filter.]"',
+			$this->autolinker->process( 'This mentions Zqx directly.' )
+		);
+	}
+
+	/**
+	 * A callback may run a term's body through `the_content` to pick up what
+	 * a membership plugin makes of it. The page's own post is the current one
+	 * then, so the engine's `the_content` callback would link the terms that
+	 * body mentions and filter their excerpts in turn: two terms mentioning
+	 * each other would recurse without end. It links nothing there instead.
+	 */
+	public function test_excerpt_filter_callback_can_apply_the_content() {
+		$this->create_term( 'Zqxfirst', array( 'content' => 'The opposite of Zqxsecond.' ) );
+		$this->create_term( 'Zqxsecond', array( 'content' => 'The opposite of Zqxfirst.' ) );
+
+		$depth   = 0;
+		$deepest = 0;
+		$nested  = array();
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) use ( &$depth, &$deepest, &$nested ) {
+				++$depth;
+				$deepest = max( $deepest, $depth );
+
+				// Bounded, so that a regression fails instead of exhausting memory.
+				if ( $depth < 5 ) {
+					$html     = apply_filters( 'the_content', $term->post_content );
+					$nested[] = $html;
+					$excerpt  = trim( wp_strip_all_tags( $html ) );
+				}
+
+				--$depth;
+
+				return $excerpt;
+			},
+			10,
+			2
+		);
+
+		$content = $this->render( $this->create_kb_post( '<p>Zqxfirst and Zqxsecond.</p>' ) );
+
+		$this->assertSame( 1, $deepest );
+		$this->assertCount( 2, $nested );
+		$this->assertStringNotContainsString( 'saai-term', implode( '', $nested ) );
+		$this->assertStringContainsString( 'data-saai-tooltip="The opposite of Zqxsecond."', $content );
+		$this->assertStringContainsString( 'data-saai-tooltip="The opposite of Zqxfirst."', $content );
+	}
+
+	/**
+	 * Links inside a saai_glossary_excerpt callback don't count as rendered:
+	 * nothing a page shows contains them.
+	 */
+	public function test_excerpt_filter_callback_does_not_mark_links_as_rendered() {
+		$this->create_term( 'Zqx' );
+
+		$inner = null;
+		$calls = 0;
+		add_filter(
+			'saai_glossary_excerpt',
+			function ( $excerpt ) use ( &$inner, &$calls ) {
+				// Once only, so that a regression fails instead of recursing.
+				if ( 1 === ++$calls ) {
+					$inner = $this->autolinker->process( 'This mentions Zqx directly.' );
+				}
+
+				return $excerpt;
+			}
+		);
+
+		( new \SAAI\Knowledge\Glossary_Term() )->json_ld( get_post( $this->create_term( 'Other' ) ) );
+
+		$this->assertSame( 'This mentions Zqx directly.', $inner );
+		$this->assertFalse( $this->autolinker->has_rendered_links() );
+	}
+
+	/**
+	 * With a callback, the linked terms' posts are loaded in one go: three
+	 * links cost no more queries than one.
+	 */
+	public function test_excerpt_filter_primes_the_linked_terms() {
+		$ids = array();
+
+		foreach ( array( 'Zqxone', 'Zqxtwo', 'Zqxthree' ) as $title ) {
+			$ids[] = $this->create_term( $title );
+		}
+
+		add_filter( 'saai_glossary_excerpt', '__return_empty_string' );
+		$this->autolinker->process( 'Warms the dictionary: Zqxone.' );
+
+		$counts = array();
+
+		foreach ( array( 'Just Zqxone.', 'Zqxone, Zqxtwo and Zqxthree.' ) as $html ) {
+			foreach ( $ids as $id ) {
+				clean_post_cache( $id );
+			}
+
+			$before   = get_num_queries();
+			$result   = $this->autolinker->process( $html );
+			$counts[] = get_num_queries() - $before;
+		}
+
+		$this->assertSame( 3, substr_count( $result, 'data-saai-tooltip=""' ) );
+		$this->assertSame( array( 1, 1 ), $counts );
+	}
+
+	/**
 	 * A dictionary persisted for the current revision is served as is, but
 	 * one persisted by an earlier plugin version — before the revision
 	 * existed (only a generation), or under another version — is rebuilt,
