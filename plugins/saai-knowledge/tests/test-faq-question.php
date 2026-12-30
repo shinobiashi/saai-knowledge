@@ -537,6 +537,64 @@ class Test_Faq_Question extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The block-theme counterpart to
+	 * test_json_ld_answer_ignores_a_glossary_excerpt_callback_applying_the_content():
+	 * a block below the answer shows a term's excerpt, and the term's body
+	 * holds the Post Title and Post Content blocks. They render the FAQ, as
+	 * the current post, but only into the excerpt's plain text. Taken for the
+	 * page's own, they'd be looked for in the lower block's output, not
+	 * found, and the page would lose its structured data.
+	 */
+	public function test_structured_data_survives_post_blocks_in_a_glossary_excerpt_callback() {
+		$post = $this->create_faq(
+			array(
+				'post_title'   => 'The question?',
+				'post_content' => 'The real answer.',
+			)
+		);
+		$term = $this->create_faq(
+			array(
+				'post_type'    => 'saai_glossary',
+				'post_content' => 'The term body.<!-- wp:post-title /--><!-- wp:post-content /-->',
+			)
+		);
+
+		add_filter(
+			'saai_glossary_excerpt',
+			static function ( $excerpt, $term ) {
+				return trim( wp_strip_all_tags( apply_filters( 'the_content', $term->post_content ) ) );
+			},
+			10,
+			2
+		);
+		register_block_type(
+			'saai-test/definition',
+			array(
+				'render_callback' => static function () use ( $term ) {
+					return '<p>' . esc_html( apply_filters( 'saai_glossary_excerpt', '', $term ) ) . '</p>';
+				},
+			)
+		);
+
+		$this->go_to( get_permalink( $post ) );
+		the_post();
+
+		try {
+			$output = do_blocks( '<!-- wp:post-title /--><!-- wp:post-content /--><!-- wp:saai-test/definition /-->' );
+		} finally {
+			unregister_block_type( 'saai-test/definition' );
+		}
+
+		ob_start();
+		$this->faq_question->output_structured_data();
+		$json_ld = ob_get_clean();
+
+		$this->assertStringContainsString( '<p>The term body.', $output );
+		$this->assertStringContainsString( '"name":"The question?"', $json_ld );
+		$this->assertStringContainsString( '"text":"The real answer."', $json_ld );
+	}
+
+	/**
 	 * A block-caching plugin (or similar) can short-circuit core/post-content
 	 * via an earlier-priority pre_render_block callback — render_block()
 	 * (wp-includes/blocks.php) returns that value immediately without ever

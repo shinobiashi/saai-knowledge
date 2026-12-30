@@ -873,6 +873,13 @@ final class Faq_Question {
 			return;
 		}
 
+		// Same reasoning as capture_answer_content()'s equivalent guard. The
+		// block could be the current post's own here, as the callback needn't
+		// switch it, but its output only goes into an excerpt.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
+			return;
+		}
+
 		if ( ! is_singular( 'saai_faq' ) || get_queried_object_id() !== get_the_ID() ) {
 			return;
 		}
@@ -1076,6 +1083,11 @@ final class Faq_Question {
 	 */
 	private function capture_post_title_if_matching( string $content ): void {
 		if ( 0 !== $this->post_template_render_depth ) {
+			return;
+		}
+
+		// Same reasoning as capture_post_content_if_matching()'s equivalent guard.
+		if ( doing_filter( 'saai_glossary_excerpt' ) ) {
 			return;
 		}
 
