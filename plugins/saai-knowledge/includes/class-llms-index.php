@@ -75,7 +75,9 @@ final class Llms_Index {
 	 * WordPress's own main query resolves an unrecognized `saai_llms_index`
 	 * query var to (verified against a live wp-env instance: the front
 	 * page, not a 404) — no worse than if the route had never been
-	 * registered at all.
+	 * registered at all. Under a language prefix (see add_rewrite_rule()),
+	 * it is that language's KB archive, a public page, where it would be a
+	 * 404 without the rule.
 	 */
 	public function register(): void {
 		add_action( 'init', array( $this, 'add_rewrite_rule' ) );
@@ -100,13 +102,29 @@ final class Llms_Index {
 	}
 
 	/**
-	 * Adds the `^{kb slug}/llms\.txt$` rewrite rule and registers its query
-	 * var. 'top' priority is required: without it, the saai_kb post type's
-	 * own (looser) `^{kb slug}/([^/]+)/?$` single-article rule would win
-	 * first and try to resolve "llms.txt" as an article slug.
+	 * Adds the rewrite rules for `/{kb slug}/llms.txt` and registers their
+	 * query var. 'top' priority is required: without it, the saai_kb post
+	 * type's own (looser) `^{kb slug}/([^/]+)/?$` single-article rule would
+	 * win first and try to resolve "llms.txt" as an article slug.
+	 *
+	 * The second rule is for Polylang with the language in a directory of the
+	 * URL (Issue #142). Polylang adds the language, as in `/ja/kb/llms.txt`,
+	 * only to the rules it knows, such as the archive of a translated post
+	 * type, which it recognizes by `post_type=`. WordPress puts a `^` in front
+	 * of every rule's regex itself, so both rules match the same path, and
+	 * the first one always serves the URL without a language.
+	 *
+	 * Neither merge the two nor give them the same regex (the second would
+	 * replace the first). When the default language has a prefix as well,
+	 * Polylang removes the unprefixed form of an archive's rule, and so of
+	 * the second one, and `/{kb slug}/llms.txt` would become a 404.
 	 */
 	public function add_rewrite_rule(): void {
-		add_rewrite_rule( '^' . $this->kb_slug() . '/llms\.txt$', 'index.php?' . self::QUERY_VAR . '=1', 'top' );
+		$regex = $this->kb_slug() . '/llms\.txt$';
+		$query = 'index.php?' . self::QUERY_VAR . '=1';
+
+		add_rewrite_rule( '^' . $regex, $query, 'top' );
+		add_rewrite_rule( $regex, $query . '&post_type=saai_kb', 'top' );
 		add_rewrite_tag( '%' . self::QUERY_VAR . '%', '([0-1]{1})' );
 	}
 
@@ -137,7 +155,8 @@ final class Llms_Index {
 	 *   (Copilot review) — fixed by matching only the path component.
 	 *
 	 * It stays a substring search within that path (not an anchored
-	 * full-path match) so a subdirectory-install prefix still matches.
+	 * full-path match) so a subdirectory-install or language prefix still
+	 * matches.
 	 *
 	 * remove_filter()'s $priority defaults to 10 when omitted — core
 	 * registers redirect_canonical there, but if some other plugin/theme
