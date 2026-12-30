@@ -503,6 +503,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 		global $wp_rewrite;
 		$original_wp_rewrite = $wp_rewrite;
 		$wp_rewrite          = clone $wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restored below.
+		$add_languages       = $this->language_directory_rules( $hide_default );
 
 		update_option( 'saai_knowledge_settings', array( 'slug_kb' => $slug_kb ) );
 
@@ -513,7 +514,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 			// that would take "llms.txt" for an article's slug.
 			( new Post_Types() )->register_post_types();
 			$this->index->add_rewrite_rule();
-			$this->add_language_directory_rules( $hide_default );
+			add_filter( 'rewrite_rules_array', $add_languages );
 			flush_rewrite_rules( false );
 
 			$this->go_to( $prefix . '/' . $slug_kb . '/llms.txt' );
@@ -522,6 +523,7 @@ class Test_Llms_Index extends WP_UnitTestCase {
 			$this->assertSame( $post_type, get_query_var( 'post_type' ) );
 			$this->assertFalse( is_404() );
 		} finally {
+			remove_filter( 'rewrite_rules_array', $add_languages );
 			// The registration is a process-global, not DB state, so the
 			// rollback after the test would leave this slug in place.
 			delete_option( 'saai_knowledge_settings' );
@@ -550,43 +552,41 @@ class Test_Llms_Index extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Changes the rewrite rules the way Polylang 3.9 does with the language
-	 * in a directory of the URL (PLL_Links_Directory::rewrite_rules()), for
-	 * the languages en (default) and ja: a rule for the archive of a
-	 * translated post type gets the language prefix, and stays without one
-	 * only if the default language has none. A single-article rule keeps its
-	 * unprefixed form either way.
+	 * Returns a rewrite_rules_array callback that changes the rules the way
+	 * Polylang 3.9 does with the language in a directory of the URL
+	 * (PLL_Links_Directory::rewrite_rules()), for the languages en (default)
+	 * and ja: a rule for the archive of a translated post type gets the
+	 * language prefix, and stays without one only if the default language has
+	 * none. A single-article rule keeps its unprefixed form either way.
 	 *
 	 * @param bool $hide_default Whether the default language has no prefix.
+	 * @return Closure
 	 */
-	private function add_language_directory_rules( bool $hide_default ): void {
-		add_filter(
-			'rewrite_rules_array',
-			static function ( array $rules ) use ( $hide_default ): array {
-				$prefix  = $hide_default ? '(ja)/' : '(en|ja)/';
-				$changed = array();
+	private function language_directory_rules( bool $hide_default ): Closure {
+		return static function ( array $rules ) use ( $hide_default ): array {
+			$prefix  = $hide_default ? '(ja)/' : '(en|ja)/';
+			$changed = array();
 
-				foreach ( $rules as $regex => $query ) {
-					$is_article = str_contains( $query, 'saai_kb=' );
-					$is_archive = str_contains( $query, 'post_type=saai_kb' );
+			foreach ( $rules as $regex => $query ) {
+				$is_article = str_contains( $query, 'saai_kb=' );
+				$is_archive = str_contains( $query, 'post_type=saai_kb' );
 
-					if ( $is_article || $is_archive ) {
-						$changed[ $prefix . ltrim( $regex, '^' ) ] = str_replace(
-							array( '[3]', '[2]', '[1]', '?' ),
-							array( '[4]', '[3]', '[2]', '?lang=$matches[1]&' ),
-							$query
-						);
-					}
-
-					if ( ! $is_archive ) {
-						$changed[ $regex ] = $query;
-					} elseif ( $hide_default ) {
-						$changed[ $regex ] = str_replace( '?', '?lang=en&', $query );
-					}
+				if ( $is_article || $is_archive ) {
+					$changed[ $prefix . ltrim( $regex, '^' ) ] = str_replace(
+						array( '[3]', '[2]', '[1]', '?' ),
+						array( '[4]', '[3]', '[2]', '?lang=$matches[1]&' ),
+						$query
+					);
 				}
 
-				return $changed;
+				if ( ! $is_archive ) {
+					$changed[ $regex ] = $query;
+				} elseif ( $hide_default ) {
+					$changed[ $regex ] = str_replace( '?', '?lang=en&', $query );
+				}
 			}
-		);
+
+			return $changed;
+		};
 	}
 }
