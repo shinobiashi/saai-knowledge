@@ -3,7 +3,7 @@ Contributors:      shinobiashi
 Tags:               faq, knowledge-base, glossary, search, structured-data
 Requires at least:  6.9
 Tested up to:       7.2
-Stable tag:         1.1.1
+Stable tag:         1.2.0
 Requires PHP:       8.2
 License:            GPLv2 or later
 License URI:        https://www.gnu.org/licenses/gpl-2.0.html
@@ -118,6 +118,8 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 6. Term auto-linking tooltip shown on hover.
 
 == Changelog ==
+
+= 1.2.0 =
 
 = 1.1.1 =
 * Fixed: the Markdown version of a page (`?format=markdown`) that contains a synced pattern now has the pattern's current content. After the pattern was edited, crawlers and other clients that send no cookies could keep getting the old text for up to a day.
