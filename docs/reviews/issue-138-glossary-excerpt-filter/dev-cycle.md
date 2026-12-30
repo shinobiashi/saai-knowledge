@@ -6,7 +6,7 @@
 - タスク: Issue #138（無料版 1.2.0）。用語の抜粋を差し替える公開フィルター `saai_glossary_excerpt`。有料版の商品ページの定義文にも掛ける（ユーザー判断）
 - 開始: 2026-12-30
 - PR: 未作成
-- 現在のステップ: 3（review-loop。R1 の修正まで）
+- 現在のステップ: 3（review-loop 完了。測り直し）
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
 
@@ -28,3 +28,4 @@
 | 2026-12-30 | 2 | 実装コミット 4 件（437919c・128bb88・47a02fd・8f28c42）。PHPCS・PHPStan・PHPUnit 865 件・ビルド green |
 | 2026-12-30 | 2 | 実 HTTP（8f28c42）: フィルターなしの 8 ページが main と一致。フィルターありで、ツールチップ・JSON-LD・商品ページの定義文が差し替わる・空になる。E2E 32 件 green |
 | 2026-12-30 | 3 | R1: Medium 1 件・Low 4 件を修正、対象外 2 件を backlog へ。PHPUnit 870 件 green |
+| 2026-12-30 | 3 | R2: APPROVE。新規の Low 3 件も修正。PHPUnit 872 件 green |
