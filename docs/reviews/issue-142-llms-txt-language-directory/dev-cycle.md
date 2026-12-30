@@ -5,10 +5,10 @@
 - モード: auto-commit（確認ゲートなし）・同時依頼
 - タスク: Issue #142（無料版 1.2.0）。Polylang で言語を URL のディレクトリで分けたサイトで、`/ja/kb/llms.txt` を開けるようにする
 - 開始: 2026-12-31
-- PR: 未作成
-- 現在のステップ: 4（push と PR 作成）
-- Copilot: 依頼 0 回
-- Codex: 依頼 0 回
+- PR: #146 <https://github.com/shinobiashi/saai-knowledge/pull/146>
+- 現在のステップ: 6（G2 の依頼と待ち）
+- Copilot: 依頼 1 回 / 未収束
+- Codex: 依頼 1 回 / 収束（G1 で新規指摘なし）
 
 ## 計画で承認された判断
 
@@ -50,3 +50,6 @@
 | 2026-12-31 00:59 | 3 | review-loop R1: APPROVE（Low 5 件を修正、差分範囲外の Low 2 件を backlog へ）。E2E 32 件 green（16c18f8） |
 | 2026-12-31 00:59 | 3 | R1 の修正コミット 2 件（561293f・70a341e）。PHPCS・PHPStan・ビルド・PHPUnit 883 件 green |
 | 2026-12-31 01:01 | 3 | review-loop R2: APPROVE（Low 2 件を修正、8b6b3f2）。ループ終了 |
+| 2026-12-31 01:01 | 4 | push（2b2f81e、T=2026-12-30T16:01:26Z）、PR #146 を作成 |
+| 2026-12-31 01:18 | 7 | G1: Copilot 1 件（漏れは起きないが、書き方をそろえて修正）、Codex 0 件（収束）。CI green（2b2f81e） |
+| 2026-12-31 01:19 | 7 | G1 の修正コミット 01291bc。PHPCS・PHPStan・ビルド・PHPUnit 883 件 green |
