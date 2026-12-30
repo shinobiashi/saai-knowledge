@@ -252,6 +252,8 @@ final class Product_Sections {
 	 * list, say) inside a product page. What remains can still contain
 	 * square brackets (a manual excerpt, or `[[x]]`, which strip_shortcodes()
 	 * unescapes to `[x]`), so the blocks print it through Blocks::text().
+	 * A saai_glossary_excerpt callback can change or empty it, as it can the
+	 * tooltip's.
 	 *
 	 * @param int $product_id Product post ID.
 	 * @return array<int, array{url: string, title: string, definition: string}>
@@ -347,12 +349,33 @@ final class Product_Sections {
 	}
 
 	/**
-	 * A glossary term's definition as plain text.
+	 * A glossary term's definition as plain text, run through the free
+	 * plugin's public saai_glossary_excerpt filter.
+	 *
+	 * The free plugin applies that filter to its tooltip and structured data
+	 * from 1.2.0. It's applied here whatever the free plugin's version, so a
+	 * site that hides a term's excerpt doesn't show it on a product page.
+	 *
+	 * @param \WP_Post $term The glossary term post.
+	 * @return string May be empty.
+	 */
+	private function definition( \WP_Post $term ): string {
+		$definition = $this->unfiltered_definition( $term );
+
+		/** This filter is documented in the free plugin's includes/class-plain-excerpt.php */
+		$filtered = apply_filters( 'saai_glossary_excerpt', $definition, $term );
+
+		// A third-party saai_glossary_excerpt callback can return a non-string at runtime.
+		return is_string( $filtered ) ? $filtered : $definition;
+	}
+
+	/**
+	 * A glossary term's definition as plain text, before any filter.
 	 *
 	 * @param \WP_Post $term The glossary term post.
 	 * @return string
 	 */
-	private function definition( \WP_Post $term ): string {
+	private function unfiltered_definition( \WP_Post $term ): string {
 		if ( has_excerpt( $term ) ) {
 			return trim( html_entity_decode( wp_strip_all_tags( get_the_excerpt( $term ) ), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8' ) );
 		}

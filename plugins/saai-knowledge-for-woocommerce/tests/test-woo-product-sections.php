@@ -483,6 +483,60 @@ class Test_Woo_Product_Sections extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The free plugin's public saai_glossary_excerpt filter changes or
+	 * empties a definition as it does the tooltip (Issue #138), whether it
+	 * comes from the manual excerpt or the body. A value that isn't a string
+	 * is ignored.
+	 */
+	public function test_glossary_definitions_go_through_the_free_plugins_excerpt_filter() {
+		$product = $this->create_product();
+		$ids     = array(
+			$this->create_content(
+				'saai_glossary',
+				'Manual',
+				array(
+					'menu_order'   => 1,
+					'post_excerpt' => 'Members &amp; staff only.',
+				)
+			),
+			$this->create_content(
+				'saai_glossary',
+				'Body',
+				array(
+					'menu_order'   => 2,
+					'post_content' => '<p>Members &amp; staff only.</p>',
+				)
+			),
+		);
+
+		foreach ( $ids as $id ) {
+			$this->link( $id, $product );
+		}
+
+		$stored = 'Members & staff only.';
+
+		foreach ( array(
+			array( 'A public teaser.', 'A public teaser.' ),
+			array( '', '' ),
+			array( false, $stored ),
+		) as list( $answer, $expected ) ) {
+			$calls    = array();
+			$callback = static function ( $excerpt, $term ) use ( $answer, &$calls ) {
+				$calls[] = array( $excerpt, $term->ID );
+
+				return $answer;
+			};
+
+			add_filter( 'saai_glossary_excerpt', $callback, 10, 2 );
+			$entries = $this->sections->glossary_entries( $product );
+			remove_filter( 'saai_glossary_excerpt', $callback, 10 );
+
+			$this->assertSame( array( $expected, $expected ), wp_list_pluck( $entries, 'definition' ) );
+			$this->assertSame( array( array( $stored, $ids[0] ), array( $stored, $ids[1] ) ), $calls );
+		}
+	}
+
+	/**
 	 * The linked posts are primed in one go: listing three costs no more
 	 * queries than listing one.
 	 */
