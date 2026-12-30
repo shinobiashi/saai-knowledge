@@ -53,3 +53,4 @@ paths:
   - 準備: `wp plugin install polylang` → `wp --context=cli plugin activate polylang` → `wp eval-file` で言語を足し、`PLL()->options` の `post_types`・`taxonomies` に `saai_*` を入れる → `wp rewrite flush --hard`。
   - 順番: 先にエディターのプレビュー（`block-renderer` の REST）を開き、そのあと公開側を言語ごとに見る。公開側だけだと、プレビューで作った全言語の一覧がキャッシュに入る不具合を見落とす（PR #141 の R1-1）。
   - 片付け: アンインストールしても option（`polylang` など）と、タクソノミー `language`・`term_language`・`term_translations`・`post_translations` の行が残るので消す。
+- リクエストをまたぐオブジェクトキャッシュの挙動は、Redis が無くても tests サイト（10031）の実際の HTTP で確かめられる（#138 G2）。一時的な mu-plugin で、`shutdown` に `$GLOBALS['wp_object_cache']->cache['<グループ>']` を uploads のファイルへ保存し、次のリクエストの読み込み時に `wp_cache_set()` で戻す。保存する HTML に目印を足すと、キャッシュから出たページかどうかが分かる。会員（Cookie あり）と訪問者で同じページを交互に開き、互いの値が出ないことを見る。期限切れと、実際の Redis などの動きは再現しない。終わったら mu-plugin とファイルを消す。
