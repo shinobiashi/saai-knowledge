@@ -6,6 +6,7 @@
  */
 
 use SAAI\Knowledge\Llms_Index;
+use SAAI\Knowledge\Post_Types;
 
 /**
  * Class Test_Llms_Index.
@@ -456,5 +457,132 @@ class Test_Llms_Index extends WP_UnitTestCase {
 				add_action( 'template_redirect', 'redirect_canonical', 10 );
 			}
 		}
+	}
+
+	/**
+	 * Two rules match `/{kb slug}/llms.txt`: the plain one, which has to come
+	 * first, and one that Polylang recognizes by its `post_type` and adds the
+	 * language to (Issue #142). They differ only in the leading `^`: with the
+	 * same regex, the second would replace the first.
+	 */
+	public function test_add_rewrite_rule_keeps_the_plain_rule_before_the_post_type_one() {
+		global $wp_rewrite;
+		$original_wp_rewrite = $wp_rewrite;
+		$wp_rewrite          = clone $wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restored below.
+
+		try {
+			$wp_rewrite->extra_rules_top = array();
+			$this->index->add_rewrite_rule();
+
+			$this->assertSame(
+				array(
+					'^kb/llms\.txt$' => 'index.php?saai_llms_index=1',
+					'kb/llms\.txt$'  => 'index.php?saai_llms_index=1&post_type=saai_kb',
+				),
+				$wp_rewrite->extra_rules_top
+			);
+		} finally {
+			$wp_rewrite = $original_wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring the shared global.
+		}
+	}
+
+	/**
+	 * With Polylang and the language in a directory of the URL, the index
+	 * opens under every language's prefix, and still opens without one: also
+	 * when the default language has a prefix too, where Polylang removes the
+	 * unprefixed form of every rule it changes (Issue #142).
+	 *
+	 * @dataProvider data_language_directory_urls
+	 *
+	 * @param string $slug_kb      Stored KB slug.
+	 * @param bool   $hide_default Whether the default language (en) has no prefix.
+	 * @param string $prefix       Language prefix of the requested URL.
+	 * @param string $post_type    Expected post type of the main query.
+	 */
+	public function test_index_url_resolves_with_language_directories( string $slug_kb, bool $hide_default, string $prefix, string $post_type ) {
+		global $wp_rewrite;
+		$original_wp_rewrite = $wp_rewrite;
+		$wp_rewrite          = clone $wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restored below.
+
+		update_option( 'saai_knowledge_settings', array( 'slug_kb' => $slug_kb ) );
+
+		try {
+			$this->set_permalink_structure( '/%postname%/' );
+			$wp_rewrite->extra_rules_top = array();
+			// Under a pretty structure, this also adds the single-article rule
+			// that would take "llms.txt" for an article's slug.
+			( new Post_Types() )->register_post_types();
+			$this->index->add_rewrite_rule();
+			$this->add_language_directory_rules( $hide_default );
+			flush_rewrite_rules( false );
+
+			$this->go_to( $prefix . '/' . $slug_kb . '/llms.txt' );
+
+			$this->assertSame( '1', get_query_var( 'saai_llms_index' ) );
+			$this->assertSame( $post_type, get_query_var( 'post_type' ) );
+			$this->assertFalse( is_404() );
+		} finally {
+			$wp_rewrite = $original_wp_rewrite; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restoring the shared global.
+		}
+	}
+
+	/**
+	 * Data for test_index_url_resolves_with_language_directories().
+	 *
+	 * @return array<string, array{string, bool, string, string}>
+	 */
+	public function data_language_directory_urls(): array {
+		$kana = sanitize_title( 'かな' );
+
+		return array(
+			'default language without a prefix' => array( 'kb', true, '', '' ),
+			'other language'                    => array( 'kb', true, '/ja', 'saai_kb' ),
+			'every language has a prefix: none' => array( 'kb', false, '', '' ),
+			'every language has a prefix: en'   => array( 'kb', false, '/en', 'saai_kb' ),
+			'every language has a prefix: ja'   => array( 'kb', false, '/ja', 'saai_kb' ),
+			'non-ASCII slug: none'              => array( $kana, false, '', '' ),
+			'non-ASCII slug: ja'                => array( $kana, false, '/ja', 'saai_kb' ),
+		);
+	}
+
+	/**
+	 * Changes the rewrite rules the way Polylang 3.9 does with the language
+	 * in a directory of the URL (PLL_Links_Directory::rewrite_rules()), for
+	 * the languages en (default) and ja: a rule for the archive of a
+	 * translated post type gets the language prefix, and stays without one
+	 * only if the default language has none. A single-article rule keeps its
+	 * unprefixed form either way.
+	 *
+	 * @param bool $hide_default Whether the default language has no prefix.
+	 */
+	private function add_language_directory_rules( bool $hide_default ): void {
+		add_filter(
+			'rewrite_rules_array',
+			static function ( array $rules ) use ( $hide_default ): array {
+				$prefix  = $hide_default ? '(ja)/' : '(en|ja)/';
+				$changed = array();
+
+				foreach ( $rules as $regex => $query ) {
+					$is_article = str_contains( $query, 'saai_kb=' );
+					$is_archive = str_contains( $query, 'post_type=saai_kb' );
+
+					if ( $is_article || $is_archive ) {
+						$changed[ $prefix . ltrim( $regex, '^' ) ] = str_replace(
+							array( '[3]', '[2]', '[1]', '?' ),
+							array( '[4]', '[3]', '[2]', '?lang=$matches[1]&' ),
+							$query
+						);
+					}
+
+					if ( ! $is_archive ) {
+						$changed[ $regex ] = $query;
+					} elseif ( $hide_default ) {
+						$changed[ $regex ] = str_replace( '?', '?lang=en&', $query );
+					}
+				}
+
+				return $changed;
+			}
+		);
 	}
 }

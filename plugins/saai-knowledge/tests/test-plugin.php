@@ -71,6 +71,8 @@ class Test_Plugin extends WP_UnitTestCase {
 
 		$this->assertArrayHasKey( '^kb/llms\.txt$', $wp_rewrite->extra_rules_top );
 		$this->assertSame( 'index.php?saai_llms_index=1', $wp_rewrite->extra_rules_top['^kb/llms\.txt$'] );
+		// The rule Polylang adds the language to (Issue #142).
+		$this->assertArrayHasKey( 'kb/llms\.txt$', $wp_rewrite->extra_rules_top );
 	}
 
 	/**
