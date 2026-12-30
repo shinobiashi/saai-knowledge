@@ -74,9 +74,10 @@ final class Llms_Index {
 	 * feature whose URL is guessed simply falls through to whatever
 	 * WordPress's own main query resolves an unrecognized `saai_llms_index`
 	 * query var to (verified against a live wp-env instance: the front
-	 * page, not a 404; under a language prefix, see add_rewrite_rule(), the
-	 * KB archive) — no worse than if the route had never been registered at
-	 * all.
+	 * page, not a 404) — no worse than if the route had never been
+	 * registered at all. Under a language prefix (see add_rewrite_rule()),
+	 * it is that language's KB archive, a public page, where it would be a
+	 * 404 without the rule.
 	 */
 	public function register(): void {
 		add_action( 'init', array( $this, 'add_rewrite_rule' ) );
@@ -109,14 +110,14 @@ final class Llms_Index {
 	 * The second rule is for Polylang with the language in a directory of the
 	 * URL (Issue #142). Polylang adds the language, as in `/ja/kb/llms.txt`,
 	 * only to the rules it knows, such as the archive of a translated post
-	 * type, which it recognizes by `post_type=`. WordPress matches a rule as
-	 * `#^{regex}$#`, so both rules match the same path, and the first one
-	 * always serves the URL without a language.
+	 * type, which it recognizes by `post_type=`. WordPress puts a `^` in front
+	 * of every rule's regex itself, so both rules match the same path, and
+	 * the first one always serves the URL without a language.
 	 *
 	 * Neither merge the two nor give them the same regex (the second would
 	 * replace the first). When the default language has a prefix as well,
-	 * Polylang removes the unprefixed form of the rules it changes, and
-	 * `/{kb slug}/llms.txt` would become a 404.
+	 * Polylang removes the unprefixed form of an archive's rule, and so of
+	 * the second one, and `/{kb slug}/llms.txt` would become a 404.
 	 */
 	public function add_rewrite_rule(): void {
 		$regex = $this->kb_slug() . '/llms\.txt$';
