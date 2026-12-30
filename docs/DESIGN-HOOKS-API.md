@@ -74,7 +74,7 @@ add_action( 'saai_loaded', function ( $plugin ) {
 - パスワード保護された用語のツールチップでは呼ばない（抜粋は空のまま）。本文から抜粋を作るコールバックが、保護された内容を出さないようにするため。用語ページの JSON-LD は、パスワード未入力の閲覧者にはまるごと出ない。
 - `saai_autolink_dictionary` のコールバックが足した、用語でないエントリーでは呼ばない。
 - 順番: ツールチップでは `saai_autolink_dictionary` の後、JSON-LD では `saai_structured_data` の前。JSON-LD で `''` のときも `description` のキーは残る。
-- コールバックの中で用語の本文を `the_content` に通しても、用語どうしで再帰せず、ページの出力も変わらない。その間は、自動リンクは動かず（`process()` は受け取った HTML をそのまま返す）、有料版の定義文は空になる。§4 の `saai_kb_before_article` / `saai_kb_after_article` / `saai_glossary_after_definition` は発火せず、FAQ 一覧は FAQPage の JSON-LD を出さず回答をキャッシュしない。
+- コールバックの中で用語の本文を `the_content` に通しても、用語どうしで再帰せず、ページの出力も変わらない。その間は、自動リンクは動かず（`process()` は受け取った HTML をそのまま返す）、有料版の定義文は空になる。§4 の `saai_kb_before_article` / `saai_kb_after_article` / `saai_glossary_after_definition` は発火せず、FAQ 一覧は FAQPage の JSON-LD を出さず回答をキャッシュしない。FAQ ページの QAPage の JSON-LD にも、コールバックの中で描画した質問・回答は使わない。
 
 ```php
 add_filter( 'saai_glossary_excerpt', function ( string $excerpt, WP_Post $term ): string {
