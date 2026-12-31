@@ -313,44 +313,40 @@ final class Links_Controller {
 			return rest_ensure_response( array() );
 		}
 
-		$query = new \WP_Query(
-			array(
-				'post_type'           => $post_types,
-				// Drafts and pending posts are included on purpose: linking a
-				// product to content that isn't published yet is a normal step
-				// while preparing a launch.
-				//
-				// Spelled out rather than 'any' so that `perm` below takes
-				// effect: WP_Query's 'any' branch only emits "status is not X"
-				// exclusions and never reaches the clause that applies `perm`
-				// (class-wp-query.php:2666-2696).
-				'post_status'         => array( 'publish', 'future', 'draft', 'pending', 'private' ),
-				's'                   => (string) $request->get_param( 'search' ),
-				// Pushes the "may edit" restriction into the WHERE clause
-				// instead of leaving it to visible_items() below: posts_per_page
-				// becomes a SQL LIMIT, so filtering afterwards can return fewer
-				// results than asked for — or none — when other authors' posts
-				// sort first. Core adds `post_author = <user>` here for anyone
-				// without edit_others_posts (class-wp-query.php:2694). The
-				// per-post check still runs, since `perm` only covers that one
-				// dimension (Codex review).
-				'perm'                => 'editable',
-				// Titles only. ComboboxControl re-filters the options it is given
-				// against the typed text (wp-includes/js/dist/components.js), so a
-				// body-only match is invisible in the UI anyway — and worse, it
-				// consumes a per_page slot that a real title match needed. Also
-				// what docs/DESIGN.md section 6.1 specifies.
-				'search_columns'      => array( 'post_title' ),
-				'posts_per_page'      => (int) $request->get_param( 'per_page' ),
-				'fields'              => 'ids',
-				// Deterministic instead of relevance-ranked, so the suggestion
-				// list doesn't reshuffle as the shopkeeper types.
-				'orderby'             => 'title',
-				'order'               => 'ASC',
-				'no_found_rows'       => true,
-				'ignore_sticky_posts' => true,
-			)
+		$query_args = array(
+			'post_type'           => $post_types,
+			// Drafts and pending posts are included on purpose: linking a
+			// product to content that isn't published yet is a normal step
+			// while preparing a launch.
+			'post_status'         => array( 'publish', 'future', 'draft', 'pending', 'private' ),
+			's'                   => (string) $request->get_param( 'search' ),
+			// Titles only. ComboboxControl re-filters the options it is given
+			// against the typed text (wp-includes/js/dist/components.js), so a
+			// body-only match is invisible in the UI anyway — and worse, it
+			// consumes a per_page slot that a real title match needed. Also
+			// what docs/DESIGN.md section 6.1 specifies.
+			'search_columns'      => array( 'post_title' ),
+			'posts_per_page'      => (int) $request->get_param( 'per_page' ),
+			'fields'              => 'ids',
+			// Deterministic instead of relevance-ranked, so the suggestion
+			// list doesn't reshuffle as the shopkeeper types.
+			'orderby'             => 'title',
+			'order'               => 'ASC',
+			'no_found_rows'       => true,
+			'ignore_sticky_posts' => true,
 		);
+
+		// Someone who can only edit their own posts gets that restriction in
+		// the WHERE clause instead of leaving it to visible_items() below:
+		// posts_per_page becomes a SQL LIMIT, so filtering afterwards can
+		// return fewer results than asked for — or none — when other authors'
+		// posts sort first. The per-post check still runs, since authorship is
+		// only one dimension of it (Codex review).
+		if ( ! $this->can_edit_others_content( $post_types ) ) {
+			$query_args['author'] = get_current_user_id();
+		}
+
+		$query = new \WP_Query( $query_args );
 
 		$ids = array_map( 'intval', $query->posts );
 
@@ -364,6 +360,33 @@ final class Links_Controller {
 		// uneditable post — another author's published FAQ, say — would put an
 		// entry in the list that can only ever answer 403 (Codex review).
 		return rest_ensure_response( array_map( array( $this, 'content_item' ), $this->visible_items( $ids, 'edit_post' ) ) );
+	}
+
+	/**
+	 * Whether the current user may edit other people's posts of at least one
+	 * of the given types.
+	 *
+	 * WP_Query's own `perm => editable` can't answer this for a search across
+	 * several post types: given more than one, it checks
+	 * `edit_others_multiple_post_types`, a capability nobody has, and so
+	 * limits everyone, administrators included, to their own posts
+	 * (Issue #149). All three types share the post capabilities unless a site
+	 * filters them; if they then differ, one type is enough here, and
+	 * visible_items() drops the matches the user can't edit.
+	 *
+	 * @param string[] $post_types Registered post type slugs.
+	 * @return bool
+	 */
+	private function can_edit_others_content( array $post_types ): bool {
+		foreach ( $post_types as $post_type ) {
+			$post_type_object = get_post_type_object( $post_type );
+
+			if ( $post_type_object instanceof \WP_Post_Type && current_user_can( $post_type_object->cap->edit_others_posts ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**

@@ -21,7 +21,7 @@ A WordPress plugin monorepo that adds FAQ, Knowledge Base, and Glossary content 
 
 | | |
 | --- | --- |
-| WordPress | 6.9+ |
+| WordPress | 6.9+ (paid add-on: 7.1+) |
 | PHP | 8.2+ |
 | WooCommerce (paid add-on only) | Latest + previous 2 major versions (L-2 policy) |
 

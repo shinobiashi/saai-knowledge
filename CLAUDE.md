@@ -14,7 +14,7 @@ FAQ / Knowledge Base / 用語集を提供する WordPress プラグインのモ�
 
 | 項目 | 要件 |
 | --- | --- |
-| WordPress | 6.9+ |
+| WordPress | 無料版 6.9+ / 有料版 7.1+ |
 | PHP | 8.2+ |
 | WooCommerce（有料版のみ） | L-2 ポリシー（最新 + 直近2メジャー） |
 
