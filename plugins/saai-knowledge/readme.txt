@@ -173,6 +173,9 @@ No. SAAI Knowledge does not call any external API or service; all processing hap
 
 == Upgrade Notice ==
 
+= 1.2.0 =
+With Polylang, if the language is a directory in the URL and Knowledge Base articles are translatable, llms.txt now opens in every language. For developers: a new filter, saai_glossary_excerpt, can change or empty a term's short definition in tooltips and structured data for each visitor.
+
 = 1.1.1 =
 Recommended if you use a membership or age-check plugin, or more than one language. Live search excerpts now follow restrictions that check which post is being shown. llms.txt and the Knowledge Base sidebar list the language being viewed. Markdown pages show the current text of synced patterns.
 
