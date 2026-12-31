@@ -4,11 +4,11 @@
  * Plugin URI:           https://github.com/shinobiashi/saai-knowledge
  * Description:          Links FAQ / Knowledge Base / Glossary content from SAAI Knowledge to WooCommerce products and product categories, and displays it on product pages.
  * Version:              1.0.0
- * Requires at least:    6.9
+ * Requires at least:    7.1
  * Requires PHP:         8.2
  * Requires Plugins:     woocommerce, saai-knowledge
- * WC requires at least: 11.0
- * WC tested up to:      11.2
+ * WC requires at least: 11.2
+ * WC tested up to:      11.4
  * Author:               Shinobiashi
  * License:              GPL v2 or later
  * License URI:          https://www.gnu.org/licenses/gpl-2.0.html
@@ -25,7 +25,7 @@ define( 'SAAI_KNOWLEDGE_WOO_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SAAI_KNOWLEDGE_WOO_URL', plugin_dir_url( __FILE__ ) );
 define( 'SAAI_WOO_MIN_BASE_VERSION', '1.0.0' );
 // Keep in sync with the "WC requires at least" header above.
-define( 'SAAI_WOO_MIN_WC_VERSION', '11.0' );
+define( 'SAAI_WOO_MIN_WC_VERSION', '11.2' );
 
 spl_autoload_register(
 	function ( $fqcn ) {

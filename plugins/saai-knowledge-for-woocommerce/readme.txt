@@ -1,12 +1,12 @@
 === SAAI Knowledge for WooCommerce ===
 Contributors:         shinobiashi
 Tags:                 woocommerce, faq, knowledge-base, glossary, product
-Requires at least:    6.9
-Tested up to:         7.1
+Requires at least:    7.1
+Tested up to:         7.2
 Stable tag:           1.0.0
 Requires PHP:         8.2
-WC requires at least: 11.0
-WC tested up to:      11.2
+WC requires at least: 11.2
+WC tested up to:      11.4
 License:              GPLv2 or later
 License URI:          https://www.gnu.org/licenses/gpl-2.0.html
 

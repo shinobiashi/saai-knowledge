@@ -21,7 +21,7 @@ FAQ・Knowledge Base・用語集（Glossary）を WordPress サイトに追加�
 
 | 項目 | 要件 |
 | --- | --- |
-| WordPress | 6.9+ |
+| WordPress | 6.9+（有料版は 7.1+） |
 | PHP | 8.2+ |
 | WooCommerce（有料版のみ） | 最新版 + 直近2メジャーバージョン（L-2 ポリシー） |
 

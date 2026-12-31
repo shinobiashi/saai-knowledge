@@ -7,7 +7,7 @@
 # usable before a WooCommerce.com Partner account can run managed tests
 # (docs/MARKETPLACE-PREFLIGHT.md).
 #
-#   bin/qit-matrix.sh [WP:WC ...]      e.g. bin/qit-matrix.sh 7.1.3:11.2.1 7.0.7:11.0.1
+#   bin/qit-matrix.sh [WP:WC ...]      e.g. bin/qit-matrix.sh 7.2:11.4.2 7.1.5:11.2.3
 #
 # With no arguments, runs DEFAULT_MATRIX below. Each environment gets the
 # add-on from plugins/saai-knowledge-for-woocommerce/saai-knowledge-for-woocommerce.zip
@@ -35,7 +35,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
-DEFAULT_MATRIX=( 7.1.3:11.2.1 7.1.3:11.1.2 7.1.3:11.0.1 7.0.7:11.2.1 7.0.7:11.1.2 7.0.7:11.0.1 )
+DEFAULT_MATRIX=( 7.2:11.4.2 7.2:11.3.2 7.2:11.2.3 7.1.5:11.4.2 7.1.5:11.3.2 7.1.5:11.2.3 )
 MATRIX=( "$@" )
 [ "${#MATRIX[@]}" -gt 0 ] || MATRIX=( "${DEFAULT_MATRIX[@]}" )
 

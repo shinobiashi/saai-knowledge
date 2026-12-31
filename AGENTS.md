@@ -3,7 +3,7 @@
 WordPress plugin monorepo providing FAQ / Knowledge Base / Glossary features.
 
 - Free plugin: `plugins/saai-knowledge/` (WordPress.org distribution) — PHP 8.2+, WordPress 6.9+.
-- Paid add-on: `plugins/saai-knowledge-for-woocommerce/` (WooCommerce.com Marketplace).
+- Paid add-on: `plugins/saai-knowledge-for-woocommerce/` (WooCommerce.com Marketplace) — PHP 8.2+, WordPress 7.1+.
 - Design source of truth: `docs/DESIGN.md`. Development plan: `docs/DEVELOPMENT-PLAN.md`.
 - Coding standards: WordPress Coding Standards (WordPress-Extra + WordPress-Docs), enforced in CI via PHPCS, PHPStan, and PHPUnit (PHP 8.2–8.4 × WP 6.9–latest).
 

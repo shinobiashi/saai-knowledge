@@ -30,9 +30,9 @@ vendor/bin/phpcs --standard=PHPCompatibilityWP --runtime-set testVersion 8.2- --
   plugins/saai-knowledge-for-woocommerce/includes plugins/saai-knowledge-for-woocommerce/src \
   plugins/saai-knowledge-for-woocommerce/saai-knowledge-for-woocommerce.php
 
-# 4. 互換マトリクス（qit CLI と Docker が必要。既定は WP 7.0 / 7.1 × WC 11.0 / 11.1 / 11.2 の 6 通り）
+# 4. 互換マトリクス（qit CLI と Docker が必要。既定は WP 7.2 / 7.1 × WC 11.4 / 11.3 / 11.2 の 6 通り）
 bash bin/qit-matrix.sh
-bash bin/qit-matrix.sh 7.1.3:11.3.0   # 組み合わせを指定する場合（WP:WC）
+bash bin/qit-matrix.sh 7.2:11.4.2   # 組み合わせを指定する場合（WP:WC）
 ```
 
 `bin/qit-matrix.sh` は組み合わせごとに次を行う。
@@ -63,30 +63,27 @@ shasum -a 256 -c saai-knowledge-for-woocommerce.zip.sha256
 - Release は draft のままにする（このリポジトリは public。理由は `.claude/rules/build-packaging.md`）
 - 同じ版の ZIP は差し替えない。審査で直しを求められたら、パッチ版を上げて（版数 4 箇所と changelog.txt）新しいタグを付ける
 
-## 結果（2026-10-10、有料版 1.0.0）
+## 結果（2026-12-31、有料版 1.0.0）
 
-環境は `qit env:up`（PHP 8.2）。無料版は 1.0.2（WordPress.org）。
+環境は `qit env:up`（PHP 8.2）。無料版は 1.2.0（WordPress.org）。#149（商品編集画面の検索の修正）と #150（対応バージョンの更新）を入れた、コミット前の作業ツリーから組んだ ZIP で流した。前回（2026-10-10、WP 7.1.3 / 7.0.7 × WC 11.2.1 / 11.1.2 / 11.0.1）の結果はこのファイルの Git の履歴にある。
 
-- **`bin/verify-woo-zip.sh`**: OK（version 1.0.0、WooCommerce 11.0 to 11.2）
-- **Plugin Check**（全カテゴリー + `--include-experimental`）: エラー 0。警告は `load_plugin_textdomain()` の 1 件だけ（下記の許容事項）
-  - 対応前の ZIP では次の 2 件も出ていたが、今回の対応で解消した
-  - `no_plugin_readme`（ERROR）
-  - `plugin_header_nonexistent_domain_path`（WARNING）
-- **PHPCompatibility**（`PHPCompatibilityWP`、testVersion 8.2-）: エラー・警告とも 0（有料版の PHP 19 ファイル: `includes/` 15・`src/*/render.php` 3・本体 1。展開した配布 ZIP の PHP 23 ファイル〔`build/` の 6 と `.l10n.php` を含む〕にかけても 0）
-- **`bin/qit-matrix.sh`**: 6 通りすべて pass
+- **`bin/verify-woo-zip.sh`**: OK（version 1.0.0、WooCommerce 11.2 to 11.4）
+- **Plugin Check 2.2.0**（全カテゴリー + `--include-experimental`）: エラー 0。警告は `load_plugin_textdomain()` の 1 件だけ（下記の許容事項）
+  - 更新前の ZIP では `outdated_tested_upto_header`（ERROR。`Tested up to` 7.1 < 7.2）も出ていた。WordPress の新しいメジャーが出るたびに出る
+- **PHPCompatibility**（`PHPCompatibilityWP`、testVersion 8.2-）: 展開した配布 ZIP の PHP 24 ファイルで、エラー・警告とも 0
+- **`bin/qit-matrix.sh`**: 6 通りすべて pass（WP 7.2 と 7.1.5 の 2 組に分けて同時に実行）
 
 | WordPress | WooCommerce | 有効化 | E2E（有料版） | 巡回 | 訪問者に FAQ タブ | 無料版を外した時 | debug.log |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 7.1.3 | 11.2.1 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
-| 7.1.3 | 11.1.2 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
-| 7.1.3 | 11.0.1 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
-| 7.0.7 | 11.2.1 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
-| 7.0.7 | 11.1.2 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
-| 7.0.7 | 11.0.1 | 失敗なし | 11 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.2 | 11.4.2 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.2 | 11.3.2 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.2 | 11.2.3 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.1.5 | 11.4.2 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.1.5 | 11.3.2 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
+| 7.1.5 | 11.2.3 | 失敗なし | 14 passed | すべて 200（checkout は 302） | あり | 通知のみ | 空 |
 
-E2E の 11 件は、`product-blocks` 5 件・`product-page-block-theme` 4 件・`product-page-classic-theme` 2 件。
+E2E の 14 件は、`product-blocks` 5 件・`product-page-block-theme` 4 件・`product-page-classic-theme` 2 件・`linked-products-panel` 2 件・`product-links-metabox` 1 件。
 
-- `linked-products-panel.spec.js`（Issue #71、PR #73）は、このブランチの時点では main に入っていないので含まない
 - checkout の 302 は、空のカートをカートへ戻す WooCommerce の通常の動作
 
 ## 既知の許容事項
@@ -112,15 +109,13 @@ E2E の 11 件は、`product-blocks` 5 件・`product-page-block-theme` 4 件・
 
 ## 申請時（#24）に確認すること
 
-- **PR #73（Issue #71）がマージ済みであること**
-  - readme.txt の「an Editor does not need WooCommerce's product permissions」は、Linked Products パネルが `context: 'view'` で商品を引く #73 の修正が前提
-  - マージ後は `bin/qit-matrix.sh` の E2E に `linked-products-panel.spec.js`（Editor ロールでパネルを操作する）が自動で加わる。その件数が 11 件より増えていることを確かめる
 - QIT の PHPCompatibility テストの `--min_php_version=auto` が `Requires PHP: 8.2` を下限に使うか。7.4 から検査されると、PHP 8 の構文で失敗しうる
 - PHP 要件 8.2 が受け入れられるか（提出要件の読み方。DESIGN.md §6.3）
 - オフラインの Activation テストで、上記の `plugins_api()` の Warning が問題にならないか
 - バージョンまわり
   - `changelog.txt` の日付を提出日にする
-  - `WC tested up to` をその時点の最新にする
+  - `Tested up to` と `WC tested up to` をその時点の最新にする
   - `WC requires at least` / `SAAI_WOO_MIN_WC_VERSION` を L-2 で計算し直す
+  - `bin/qit-matrix.sh` の `DEFAULT_MATRIX` を、その時点のパッチ版に合わせる
   - `bin/verify-woo-zip.sh` と `bin/qit-matrix.sh` を流し直す
   - そのコミットに `woo-v1.0.0` を付けて push し、draft Release の ZIP を提出する（「提出する ZIP」節。手元でビルドした ZIP は使わない）
