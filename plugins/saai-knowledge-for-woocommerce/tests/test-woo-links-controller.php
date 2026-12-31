@@ -891,6 +891,99 @@ class Test_Woo_Links_Controller extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Whoever may edit other people's content finds it, whoever wrote it.
+	 *
+	 * The search covers three post types at once, and WP_Query's
+	 * `perm => editable` then checks a capability nobody has
+	 * (`edit_others_multiple_post_types`), so even an administrator only got
+	 * their own posts (Issue #149).
+	 *
+	 * @dataProvider data_roles_editing_others_content
+	 *
+	 * @param string $role Role of the user searching.
+	 */
+	public function test_content_search_finds_content_by_other_authors( string $role ) {
+		$writer_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$expected  = array();
+
+		foreach ( Post_Meta::POST_TYPES as $post_type ) {
+			foreach ( array( 'publish', 'draft', 'private' ) as $post_status ) {
+				$expected[] = self::factory()->post->create(
+					array(
+						'post_type'   => $post_type,
+						'post_title'  => "Quokka $post_type $post_status",
+						'post_status' => $post_status,
+						'post_author' => $writer_id,
+					)
+				);
+			}
+		}
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => $role ) ) );
+
+		$request = new WP_REST_Request( 'GET', '/' . Links_Controller::NAMESPACE_ROUTE . '/content-search' );
+		$request->set_param( 'search', 'quokka' );
+
+		$this->assertEqualSets( $expected, wp_list_pluck( $this->server->dispatch( $request )->get_data(), 'id' ) );
+	}
+
+	/**
+	 * Roles with `edit_others_posts`.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public function data_roles_editing_others_content(): array {
+		return array(
+			'administrator' => array( 'administrator' ),
+			'editor'        => array( 'editor' ),
+		);
+	}
+
+	/**
+	 * Being able to edit others' content of one type is enough to search
+	 * beyond one's own posts, and the per-post check still drops what the
+	 * user can't edit in the other types.
+	 */
+	public function test_content_search_checks_each_post_type_when_capabilities_differ() {
+		$writer_id = self::factory()->user->create( array( 'role' => 'author' ) );
+		$user_id   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$faq_type  = get_post_type_object( 'saai_faq' );
+		$original  = $faq_type->cap;
+
+		$create = static function ( string $post_type, int $author_id ) {
+			return self::factory()->post->create(
+				array(
+					'post_type'   => $post_type,
+					'post_title'  => 'Numbat ' . $post_type,
+					'post_author' => $author_id,
+				)
+			);
+		};
+
+		$others_faq = $create( 'saai_faq', $writer_id );
+		$create( 'saai_kb', $writer_id );
+		$own_kb = $create( 'saai_kb', $user_id );
+
+		$faq_type->cap                       = clone $original;
+		$faq_type->cap->edit_others_posts    = 'edit_others_probe_faqs';
+		$faq_type->cap->edit_published_posts = 'edit_others_probe_faqs';
+
+		get_user_by( 'id', $user_id )->add_cap( 'edit_others_probe_faqs' );
+		wp_set_current_user( $user_id );
+
+		try {
+			$request = new WP_REST_Request( 'GET', '/' . Links_Controller::NAMESPACE_ROUTE . '/content-search' );
+			$request->set_param( 'search', 'numbat' );
+
+			$ids = wp_list_pluck( $this->server->dispatch( $request )->get_data(), 'id' );
+		} finally {
+			$faq_type->cap = $original;
+		}
+
+		$this->assertEqualSets( array( $others_faq, $own_kb ), $ids );
+	}
+
+	/**
 	 * An empty search term is rejected rather than listing everything.
 	 */
 	public function test_content_search_rejects_an_empty_term() {
