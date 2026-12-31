@@ -72,6 +72,7 @@ shasum -a 256 -c saai-knowledge-for-woocommerce.zip.sha256
   - 更新前の ZIP では `outdated_tested_upto_header`（ERROR。`Tested up to` 7.1 < 7.2）も出ていた。WordPress の新しいメジャーが出るたびに出る
 - **PHPCompatibility**（`PHPCompatibilityWP`、testVersion 8.2-）: 展開した配布 ZIP の PHP 24 ファイルで、エラー・警告とも 0
 - **`bin/qit-matrix.sh`**: 6 通りすべて pass（WP 7.2 と 7.1.5 の 2 組に分けて同時に実行）
+  - 同時に流すときは、スクリプトの写しで `playwright test` に `--output "$LOG/test-results"` を足した。元のままだと出力先の `test-results/` を共有し、後から始めた側が先の側のファイルを消す
 
 | WordPress | WooCommerce | 有効化 | E2E（有料版） | 巡回 | 訪問者に FAQ タブ | 無料版を外した時 | debug.log |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -116,6 +117,7 @@ E2E の 14 件は、`product-blocks` 5 件・`product-page-block-theme` 4 件・
   - `changelog.txt` の日付を提出日にする
   - `Tested up to` と `WC tested up to` をその時点の最新にする
   - `WC requires at least` / `SAAI_WOO_MIN_WC_VERSION` を L-2 で計算し直す
+  - `Requires at least`（WordPress）を最新と直近 1 メジャーで計算し直す（DESIGN.md §6.3）。`release-free.sh latest` はこの値を見ない
   - `bin/qit-matrix.sh` の `DEFAULT_MATRIX` を、その時点のパッチ版に合わせる
   - `bin/verify-woo-zip.sh` と `bin/qit-matrix.sh` を流し直す
   - そのコミットに `woo-v1.0.0` を付けて push し、draft Release の ZIP を提出する（「提出する ZIP」節。手元でビルドした ZIP は使わない）
