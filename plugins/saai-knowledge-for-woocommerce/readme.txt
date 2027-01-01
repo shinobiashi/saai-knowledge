@@ -25,7 +25,7 @@ SAAI Knowledge for WooCommerce connects the FAQ, Knowledge Base, and Glossary co
 = Show it on product pages =
 
 * **FAQ tab** — the linked FAQs as an accordion, with FAQPage structured data
-* **Related documentation** — links to the linked knowledge base articles, below the product summary
+* **Related documentation** — links to the linked knowledge base articles, below the product tabs
 * **Glossary tooltips** — the linked glossary terms are highlighted in the product's short and long descriptions, with a definition on hover or tap
 
 Each insertion can be turned off in the WooCommerce section of SAAI Knowledge > Settings. It works with block themes (including Single Product templates customized in the Site Editor) and classic themes alike.

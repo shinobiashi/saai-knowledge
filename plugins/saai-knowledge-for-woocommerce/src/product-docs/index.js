@@ -18,7 +18,7 @@ registerBlockType( metadata.name, {
 			'saai-knowledge-for-woocommerce'
 		),
 		automaticNotice: __(
-			'Product pages can also show these articles automatically below the product summary. To avoid listing them twice, turn that off under SAAI Knowledge › Settings › WooCommerce.',
+			'Product pages can also show these articles automatically below the product tabs. To avoid listing them twice, turn that off under SAAI Knowledge › Settings › WooCommerce.',
 			'saai-knowledge-for-woocommerce'
 		),
 	} ),

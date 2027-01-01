@@ -56,7 +56,13 @@ echo "==> wp i18n make-json (ja, mapped to build/ paths)"
 # --no-purge: the .po is the hand-maintained source of truth for both the PHP
 # .mo and these JS .json files; --purge would delete every entry it converts
 # from the .po, dropping strings shared between PHP and JS on the next
-# make-mo (see bin/i18n-build.sh).
+# make-mo (see bin/i18n-build.sh). WP-CLI 2 purges unless told not to; 3.0
+# never does, and stops with an error when given the option.
+MAKE_JSON_HELP="$(npx wp-env run cli -- wp help i18n make-json)"
+NO_PURGE=
+if [[ "$MAKE_JSON_HELP" == *purge* ]]; then
+	NO_PURGE=--no-purge
+fi
 BLOCKS='["build/product-faq/index.js","build/product-docs/index.js","build/product-glossary/index.js"]'
 MAP="{
 	\"src/product-faq/index.js\":\"build/product-faq/index.js\",
@@ -67,6 +73,6 @@ MAP="{
 	\"assets/js/linked-products-panel.js\":\"assets/js/linked-products-panel.js\",
 	\"assets/js/product-links-metabox.js\":\"assets/js/product-links-metabox.js\"
 }"
-npx wp-env run cli -- bash -c "cd $CONTAINER_DIR && wp i18n make-json languages/$DOMAIN-ja.po languages --no-purge --pretty-print --use-map='$(echo "$MAP" | tr -d '\n\t')'"
+npx wp-env run cli -- bash -c "cd $CONTAINER_DIR && wp i18n make-json languages/$DOMAIN-ja.po languages $NO_PURGE --pretty-print --use-map='$(echo "$MAP" | tr -d '\n\t')'"
 
 echo "==> done."
