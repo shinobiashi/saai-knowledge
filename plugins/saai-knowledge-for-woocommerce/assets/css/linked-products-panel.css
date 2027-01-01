@@ -38,3 +38,14 @@
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
+
+/* Inside the name's own box, so that it wraps below a long name instead of
+   taking width from it. Same look as the status in the product's meta box. */
+.saai-woo-linked__status {
+	background: #fcf0e4;
+	border-radius: 2px;
+	color: #50575e;
+	display: inline-block;
+	font-size: 12px;
+	padding: 0 6px;
+}

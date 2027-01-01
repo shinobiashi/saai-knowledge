@@ -15,10 +15,10 @@
  * read as "Cannot be shown".
  *
  * Hand-written for the global `wp` object, mirroring the free plugin's
- * assets/js/glossary-panel.js; the add-on's wp-scripts build and lint cover
- * src/ only (docs/review-backlog.md R1-B2).
+ * assets/js/glossary-panel.js; the add-on's build and JS lint cover src/
+ * only (docs/review-backlog.md R1-B2).
  */
-( function ( wp ) {
+( function ( wp, config ) {
 	'use strict';
 
 	var registerPlugin = wp.plugins.registerPlugin;
@@ -42,6 +42,16 @@
 	var CONTENT_TYPES = [ 'saai_faq', 'saai_kb', 'saai_glossary' ];
 	var MAX_SUGGESTIONS = 20;
 	var SEARCH_DEBOUNCE_MS = 300;
+
+	// Printed by Content_Editor::enqueue_panel_script().
+	var settings = config || {};
+	var statusLabels = settings.statusLabels || {};
+
+	// Without a status, core lists published products only, and a linked draft
+	// would read as "Cannot be shown". Core refuses the parameter — the whole
+	// request, published products included — to anyone who can't edit products
+	// (an Editor), so it's sent only for those who can.
+	var LINKED_PRODUCTS_QUERY = settings.canQueryUnpublishedProducts ? { status: 'any' } : {};
 
 	if ( ! PluginDocumentSettingPanel ) {
 		return;
@@ -139,12 +149,13 @@
 	/**
 	 * Fetches the records naming a set of already-linked IDs.
 	 *
-	 * @param {string}   kind Entity kind ('postType' or 'taxonomy').
-	 * @param {string}   name Entity name.
-	 * @param {number[]} ids  IDs to resolve.
+	 * @param {string}   kind  Entity kind ('postType' or 'taxonomy').
+	 * @param {string}   name  Entity name.
+	 * @param {number[]} ids   IDs to resolve.
+	 * @param {Object}   query Extra query parameters. A constant: changing it doesn't refetch.
 	 * @return {Object[]} Records, possibly fewer than requested.
 	 */
-	function useRecordsByIds( kind, name, ids ) {
+	function useRecordsByIds( kind, name, ids, query ) {
 		var key = ids.join( ',' );
 
 		return useSelect(
@@ -154,11 +165,11 @@
 				}
 
 				return (
-					select( 'core' ).getEntityRecords( kind, name, {
-						context: 'view',
-						include: ids,
-						per_page: -1,
-					} ) || []
+					select( 'core' ).getEntityRecords(
+						kind,
+						name,
+						Object.assign( { context: 'view', include: ids, per_page: -1 }, query )
+					) || []
 				);
 			},
 			[ kind, name, key ]
@@ -172,6 +183,9 @@
 	 * whose record is missing (still loading, or a deleted product) is shown
 	 * as "not found" instead of being dropped, so neither the loading window
 	 * nor a deleted product can quietly erase a link on the next save.
+	 *
+	 * A product that isn't published carries its status, as content does in
+	 * the product's meta box. Product categories have none.
 	 *
 	 * @param {Object} props Component props.
 	 * @return {Object} Element.
@@ -199,11 +213,25 @@
 							__( 'Cannot be shown — unpublished or deleted (#%d)', 'saai-knowledge-for-woocommerce' ),
 							id
 					  );
+				var status = record && record.status && 'publish' !== record.status ? record.status : '';
 
 				return createElement(
 					'li',
 					{ key: id },
-					createElement( 'span', null, label ),
+					createElement(
+						'span',
+						null,
+						createElement( 'span', null, label ),
+						// The space keeps the two apart when read aloud.
+						status ? ' ' : null,
+						status
+							? createElement(
+									'span',
+									{ className: 'saai-woo-linked__status' },
+									statusLabels[ status ] || status
+							  )
+							: null
+					),
 					createElement(
 						Button,
 						{
@@ -301,8 +329,8 @@
 			[ categorySearch ]
 		);
 
-		var productRecords = useRecordsByIds( 'postType', 'product', productIds );
-		var categoryRecords = useRecordsByIds( 'taxonomy', 'product_cat', categoryIds );
+		var productRecords = useRecordsByIds( 'postType', 'product', productIds, LINKED_PRODUCTS_QUERY );
+		var categoryRecords = useRecordsByIds( 'taxonomy', 'product_cat', categoryIds, {} );
 
 		function productName( record ) {
 			return decodeEntities( ( record.title && record.title.rendered ) || '' ) || String( record.id );
@@ -432,4 +460,4 @@
 	registerPlugin( 'saai-knowledge-woo-linked-products', {
 		render: LinkedProductsPanel,
 	} );
-} )( window.wp );
+} )( window.wp, window.saaiKnowledgeWooLinkedProducts );

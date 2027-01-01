@@ -23,6 +23,14 @@ final class Content_Editor {
 	public const HANDLE = 'saai-knowledge-woo-linked-products-panel';
 
 	/**
+	 * Statuses the panel names next to a linked product. Published ones go
+	 * without.
+	 *
+	 * @var string[]
+	 */
+	private const NAMED_STATUSES = array( 'draft', 'pending', 'future', 'private' );
+
+	/**
 	 * Hooks the editor asset registration into WordPress.
 	 */
 	public function register(): void {
@@ -67,6 +75,13 @@ final class Content_Editor {
 			true
 		);
 
+		// JSON_HEX_TAG: the labels are translations, printed inside a <script>.
+		wp_add_inline_script(
+			self::HANDLE,
+			'window.saaiKnowledgeWooLinkedProducts = ' . wp_json_encode( $this->script_config(), JSON_HEX_TAG ) . ';',
+			'before'
+		);
+
 		wp_set_script_translations( self::HANDLE, 'saai-knowledge-for-woocommerce' );
 
 		// Deliberately not $version: once a build generates the asset file,
@@ -78,5 +93,42 @@ final class Content_Editor {
 			array( 'wp-components' ),
 			SAAI_KNOWLEDGE_WOO_VERSION
 		);
+	}
+
+	/**
+	 * What the panel script needs to know from the server.
+	 *
+	 * @return array{canQueryUnpublishedProducts: bool, statusLabels: array<string, string>}
+	 */
+	private function script_config(): array {
+		$labels = array();
+
+		foreach ( self::NAMED_STATUSES as $status ) {
+			$object = get_post_status_object( $status );
+
+			if ( null !== $object ) {
+				$labels[ $status ] = (string) $object->label;
+			}
+		}
+
+		return array(
+			'canQueryUnpublishedProducts' => $this->can_query_unpublished_products(),
+			'statusLabels'                => $labels,
+		);
+	}
+
+	/**
+	 * Whether core's /wp/v2/product accepts a status other than `publish`
+	 * from the current user.
+	 *
+	 * The capability WP_REST_Posts_Controller::sanitize_post_statuses() asks
+	 * for. Without it core answers 400 to the whole request rather than
+	 * leaving the unpublished products out, so the panel has to know before
+	 * it asks. Products the user can't read are still left out by core.
+	 */
+	private function can_query_unpublished_products(): bool {
+		$post_type = get_post_type_object( Link_Resolver::PRODUCT_POST_TYPE );
+
+		return null !== $post_type && current_user_can( $post_type->cap->edit_posts );
 	}
 }
