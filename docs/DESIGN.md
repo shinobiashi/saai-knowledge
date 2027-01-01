@@ -218,6 +218,8 @@ CPT 登録変更時のみ `flush_rewrite_rules()`（有効化時 + スラッグ�
 
 商品・商品カテゴリーの検索は **core REST の `/wp/v2/product` と `/wp/v2/product_cat`**（`@wordpress/core-data` の `getEntityRecords` 経由）を使う。**クエリには `context: 'view'` を明示する**: core-data は投稿タイプ・タクソノミーのエンティティを既定で `context=edit` で取得し、その場合 core のコントローラーは `edit_products` / 商品カテゴリーの編集権限を要求するため、Editor では 403（`rest_forbidden_context`）になる（2026-10-10 に wp-env で実測。商品ブロックのピッカー〔Issue #23〕とコンテンツ側パネル〔Issue #71〕の両方で明示している。どちらも Editor ロールの E2E で固定）。WooCommerce が両者を `show_in_rest: true` で登録しているため追加エンドポイントは不要。**WooCommerce 自身の `/wc/v3/products` は使わない**: 読み取り権限が `read_private_products`（既定で administrator / shop_manager のみ）なので、`edit_posts` は持つが商品権限を持たない Editor では検索が 403 になり UI が壊れる。
 
+**紐づけ済みの商品の名前**は、商品を編集できる人（商品の投稿タイプの `cap->edit_posts`）のときだけ `status: 'any'` を付けて引く（Issue #152）。付けないと core は公開中の商品しか返さず、下書き商品（発売前の準備で、商品側のメタボックスから紐づける）が「表示できません」になる。権限の無い人（Editor）に付けると、core はクエリ全体を 400（`rest_forbidden_status`）で断り、公開中の商品の名前まで消える。権限は core の `sanitize_post_statuses()` と同じ条件で、サーバーが判定して JS に渡す（`Content_Editor::script_config()`）。公開中でない商品には、名前に状態（下書きなど）を添える。Editor には、下書き商品は「表示できません」のまま（名前を返すルートを自前で作ると、未公開の商品名が見えてしまう）。「商品を追加」の検索に出るのは、どの人でも公開中の商品だけ。
+
 #### 有料版の REST 名前空間
 
 `saai-knowledge-woo/v1`（無料版の `saai-knowledge/v1` とは別）。商品側メタボックス専用で、コンテンツ側パネルはこれを使わない。
@@ -225,15 +227,15 @@ CPT 登録変更時のみ `flush_rewrite_rules()`（有効化時 + スラッグ�
 | ルート | 用途 | 認可 |
 | --- | --- | --- |
 | `GET /products/{id}/linked-content` | 逆引き一覧（`direct` / `inherited`。`inherited` は経由カテゴリーも返す） | 商品への `edit_post` |
-| `POST /products/{id}/linked-content` | 直接紐づけを追加（body: `content_id`）。冪等（既存なら 200、新規なら 201） | 商品への `edit_post` かつコンテンツへの `edit_post` |
-| `DELETE /products/{id}/linked-content/{content_id}` | 直接紐づけを解除 | 同上 |
+| `POST /products/{id}/linked-content` | 直接紐づけを追加（body: `content_id`）。冪等（既存なら 200、新規なら 201）。保存できなければ 500（`saai_woo_link_not_saved`） | 商品への `edit_post` かつコンテンツへの `edit_post` |
+| `DELETE /products/{id}/linked-content/{content_id}` | 直接紐づけを解除。冪等（無ければ 200）。解除できなければ 500（`saai_woo_link_not_removed`） | 同上 |
 | `GET /content-search` | FAQ/KB/用語のタイトル検索（下書き含む）。編集できるものだけを返す（`edit_others_posts` を持つ人にはほかの人の投稿も出る。持たない人は自分の投稿だけ） | `edit_posts` |
 
 書き込み系の本命の認可は**コンテンツ投稿への `edit_post`**（更新するメタ行はコンテンツ側に属するため）。商品側の一覧は `post_status: any` で下書き・非公開も拾い、`read_post` で閲覧可否を1件ずつ再確認する（`has_password` の既定除外も管理UI経路では解除する。そうしないとパスワード保護コンテンツのリンクを商品画面から解除できなくなる）。
 
 **権限境界についての注意**: 商品側ルートが要求する商品への `edit_post` は「この画面からこのルートに到達できるか」を制御するだけで、**リンクそのものの権限境界ではない**。同じメタは core の `/wp/v2/saai_faq/{id}` に `meta.saai_linked_products` を投げれば書けてしまい、そこで問われるのはコンテンツへの `edit_post` だけだからである（実機で確認済み）。つまり**このプラグインのコンテンツを編集できる者は、任意の商品に紐づけられる**。これは意図した設計で、`edit_products` を要求すると「商品権限を持たない Editor でも FAQ を商品に紐づけられる」という core REST 採用の前提と矛盾する。M5-3 以降で `edit_products` を実効的な配置権限と見なしてはならない。
 
-メタ値の規約: どちらのキーも1値1メタ行（`single: false`）で、値は正の整数。ここでいう「1値1行」は**保存形式の規約**（シリアライズ配列ではなく値ごとに行を持つ）であって、行の一意性の保証ではない。`wp_postmeta` に一意制約は無く、追加は read→add の2段階なので、同一 (投稿, 商品) への同時 POST では一時的に重複行が生まれうる。ただし読み取り経路はすべて重複を畳み（`Link_Resolver::meta_ids()` の `array_unique`、`WP_Query` の `GROUP BY`）、`unlink_product()` は一致する行を全て削除するため、状態は自然に解消する（`Test_Woo_Link_Resolver::test_duplicate_rows_are_harmless_and_self_healing()` で固定）。サニタイズは `absint` ではなく `max( 0, (int) $value )`（`absint` は `-3` を `3` という別の有効なIDに化けさせるため）で、不正値は 0 に落ちる。0 や、商品・タームが後から削除されて残った ID は「どの商品にも解決しない無害な値」として扱い、読み取り時に落とす（勝手に行を消さない）。UI 側も未解決の ID を黙って捨てず「非公開・削除済みの可能性」と表示する。
+メタ値の規約: どちらのキーも1値1メタ行（`single: false`）で、値は正の整数。ここでいう「1値1行」は**保存形式の規約**（シリアライズ配列ではなく値ごとに行を持つ）であって、行の一意性の保証ではない。`wp_postmeta` に一意制約は無く、追加は read→add の2段階なので、同一 (投稿, 商品) への同時 POST では一時的に重複行が生まれうる。ただし読み取り経路はすべて重複を畳み（`Link_Resolver::meta_ids()` の `array_unique`、`WP_Query` の `GROUP BY`）、`unlink_product()` は一致する行を全て削除するため、状態は自然に解消する（`Test_Woo_Link_Resolver::test_duplicate_rows_are_harmless_and_self_healing()` で固定）。サニタイズは `absint` ではなく `max( 0, (int) $value )`（`absint` は `-3` を `3` という別の有効なIDに化けさせるため）で、不正値は 0 に落ちる。0 や、商品・タームが後から削除されて残った ID は「どの商品にも解決しない無害な値」として扱い、読み取り時に落とす（勝手に行を消さない）。UI 側も未解決の ID を黙って捨てず「表示できません — 非公開または削除済み」と表示する。
 
 ### 6.2 商品ページ表示（自動挿入 + ブロック提供の両輪）
 
@@ -282,7 +284,7 @@ CPT 登録変更時のみ `flush_rewrite_rules()`（有効化時 + スラッグ�
 - **紐づけ 0 件なら見出しごと何も出さない**。単一商品テンプレートは全商品で共有されるため、空の見出しを残さない。エディターでは ServerSideRender の `EmptyResponsePlaceholder` で「どの商品の何を表示するか」を説明する（サイトエディターのテンプレート編集は `post_id` を渡さないので常にこちら）。
 - **自動挿入の設定トグルとは独立**（手動配置は明示的な意思）。同じ商品ページで自動挿入と併用すると二重表示になるため、ブロックの設定パネルに設定画面での無効化を案内する。描画内容は `Product_Sections` に集約し、自動挿入（`Product_Page`）と同じものを出す。
 - **FAQPage JSON-LD**: faq-list の `category` に商品ごとのマーカー `saai-woo-product-faq-{商品ID}` を渡し、FAQ タブ（`saai-woo-product-tab`）・他商品の product-faq と署名を分ける。同じページでは先に描画された 1 つだけが FAQPage を出す（比較ページで複数商品の product-faq を並べても 1 つ）。同じ商品の product-faq を同じページに 2 回置いた場合は同一署名なので両方が出す（無料版の faq-list を同じ属性で 2 回置いたときと同じ扱い）。
-- **用語の定義**はプレーンテキストで、無料版ツールチップと同じ規則（手動抜粋、無ければ本文先頭 55 単位）に `strip_shortcodes()` を加えたもの。単位の数え方は無料版 `Plain_Excerpt`（DESIGN-AUTOLINK.md の `excerpt`）と同じで、サイトの言語によらず文章の文字種で数える（和文などは1文字、英文などは空白区切りの1語）。有料版は無料版の内部クラスを呼べないので `SAAI\KnowledgeWoo\Plain_Excerpt` に複製し、両クラスの定数と `trim_words()` / `plain_text()` のコード（空白・コメントを除く）、抜粋の長さ（無料版の `WORDS` と `Product_Sections::DEFINITION_WORDS`）を比べるテストでずれを検出する（Issue #89）。ツールチップがこの数え方になったのは無料版 1.0.3 からで、対応範囲（`SAAI_WOO_MIN_BASE_VERSION` は 1.0.0）の無料版 1.0.2 以前と組むと、ツールチップは core の `wp_trim_words()` で切られ、日本語サイトの英語の定義などで商品ページの定義と食い違う。正しいのは有料版の側なので、無料版の版数による切り替えも最低版数の引き上げもしない（無料版の更新で揃う。PR #98 G1-1）。`the_content` は通さない（定義内のブロック・ショートコードを商品ページで実行しない）。ツールチップで既に公開している文と同じなので新たな露出は無い。無料版の `saai_glossary_excerpt` フィルターをここでも掛けるので、ツールチップで差し替えた・空にした抜粋は商品ページでも同じになる（Issue #138）。空の定義は、用語名だけを出す。ページ本文に置いた場合、定義文中の用語は無料版の自動リンクの対象になる（通常の本文と同じ挙動）。
+- **用語の定義**はプレーンテキストで、無料版ツールチップと同じ規則（手動抜粋、無ければ本文先頭 55 単位）に `strip_shortcodes()` を加えたもの。単位の数え方は無料版 `Plain_Excerpt`（DESIGN-AUTOLINK.md の `excerpt`）と同じで、サイトの言語によらず文章の文字種で数える（和文などは1文字、英文などは空白区切りの1語）。有料版は無料版の内部クラスを呼べないので `SAAI\KnowledgeWoo\Plain_Excerpt` に複製し、両クラスの定数と `trim_words()` / `plain_text()` のコード（空白・コメントを除く）、抜粋の長さ（無料版の `WORDS` と `Product_Sections::DEFINITION_WORDS`）を比べるテストでずれを検出する（Issue #89）。ツールチップがこの数え方になったのは無料版 1.0.3 からで、対応範囲（`SAAI_WOO_MIN_BASE_VERSION` は 1.0.0）の無料版 1.0.2 以前と組むと、ツールチップは core の `wp_trim_words()` で切られ、日本語サイトの英語の定義などで商品ページの定義と食い違う。正しいのは有料版の側なので、無料版の版数による切り替えも最低版数の引き上げもしない（無料版の更新で揃う。PR #98 G1-1）。`the_content` は通さない（定義内のブロック・ショートコードを商品ページで実行しない）。ツールチップで既に公開している文と同じなので新たな露出は無い。無料版の `saai_glossary_excerpt` フィルターをここでも掛けるので、ツールチップで差し替えた・空にした抜粋は商品ページでも同じになる（Issue #138）。空の定義は、用語名だけを出す。定義はデコード済みなので、残っている文字参照（`&lt;` など）は書いた人が文字として書いたもの。`esc_html()` は文字参照をそのまま通すので、定義だけは二重にエスケープして（`Blocks::plain_text()`）書いたとおりに出す（Issue #152。タイトルは文字参照を含んで届くので `Blocks::text()`）。無料版のツールチップは `esc_attr()` のままで、同じ定義が `<` と出る。ページ本文に置いた場合、定義文中の用語は無料版の自動リンクの対象になる（通常の本文と同じ挙動）。
 - `product-docs` / `product-glossary` のタイトル・定義と各ブロックの見出しは `esc_html()` に加えて `[` / `]` を `&#91;` / `&#93;` にする（`Blocks::text()`）。本文（商品説明・固定ページ）に置いたブロックの出力には `the_content` の `do_shortcode()`（priority 11）が `do_blocks()`（priority 9）の後に掛かるため、そのままだと定義の手動抜粋の `[x]` や、本文の `[[x]]`（`strip_shortcodes()` が `[x]` に戻す）が実行される。`product-faq` の質問・回答は無料版 faq-list の出力で対象外（無料版の faq-list を本文に置いたときと同じ挙動）。
 - 出力は公開・パスワードなしのコンテンツのみ（`Link_Resolver` の既定）。商品自体は ID しか寄与しないので、商品の公開状態は問わない。
 - フロント用 JS/CSS は持たない（関連 KB セクションと同じくテーマに任せる。FAQ のアコーディオンは core/accordion の資材がそのまま読み込まれる）。Product Details の hooked block として将来使う場合の「副作用なしで複数回描画できる」要件は満たす（FAQPage は同一署名の再クレームで 1 つに収まる）。
