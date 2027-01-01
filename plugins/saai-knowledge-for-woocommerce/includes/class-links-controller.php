@@ -266,14 +266,25 @@ final class Links_Controller {
 	 * POST handler: adds a direct link, then returns the refreshed lists.
 	 *
 	 * Idempotent — re-linking an existing pair adds no second meta row and
-	 * answers 200 instead of 201.
+	 * answers 200 instead of 201. A link that couldn't be saved is a 500.
 	 *
 	 * @param \WP_REST_Request $request Request object.
-	 * @return \WP_REST_Response
+	 * @return \WP_REST_Response|\WP_Error
 	 */
-	public function create_link( \WP_REST_Request $request ): \WP_REST_Response {
+	public function create_link( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$product_id = (int) $request->get_param( 'product_id' );
-		$created    = $this->resolver->link_product( (int) $request->get_param( 'content_id' ), $product_id );
+		$content_id = (int) $request->get_param( 'content_id' );
+		$created    = $this->resolver->link_product( $content_id, $product_id );
+
+		// link_product() is false both for a link that was already there and
+		// for one that couldn't be saved.
+		if ( ! $this->is_linked( $content_id, $product_id ) ) {
+			return new \WP_Error(
+				'saai_woo_link_not_saved',
+				__( 'The link could not be saved. Please try again.', 'saai-knowledge-for-woocommerce' ),
+				array( 'status' => 500 )
+			);
+		}
 
 		$response = rest_ensure_response( $this->linked_content_payload( $product_id ) );
 		$response->set_status( $created ? 201 : 200 );
@@ -284,15 +295,37 @@ final class Links_Controller {
 	/**
 	 * DELETE handler: removes a direct link, then returns the refreshed lists.
 	 *
+	 * Idempotent as well: a link that isn't there answers 200. One that
+	 * couldn't be removed is a 500.
+	 *
 	 * @param \WP_REST_Request $request Request object.
-	 * @return \WP_REST_Response
+	 * @return \WP_REST_Response|\WP_Error
 	 */
-	public function delete_link( \WP_REST_Request $request ): \WP_REST_Response {
+	public function delete_link( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$product_id = (int) $request->get_param( 'product_id' );
+		$content_id = (int) $request->get_param( 'content_id' );
 
-		$this->resolver->unlink_product( (int) $request->get_param( 'content_id' ), $product_id );
+		$this->resolver->unlink_product( $content_id, $product_id );
+
+		if ( $this->is_linked( $content_id, $product_id ) ) {
+			return new \WP_Error(
+				'saai_woo_link_not_removed',
+				__( 'The link could not be removed. Please try again.', 'saai-knowledge-for-woocommerce' ),
+				array( 'status' => 500 )
+			);
+		}
 
 		return rest_ensure_response( $this->linked_content_payload( $product_id ) );
+	}
+
+	/**
+	 * Whether a content item is linked to a product directly.
+	 *
+	 * @param int $content_id Content post ID.
+	 * @param int $product_id Product post ID.
+	 */
+	private function is_linked( int $content_id, int $product_id ): bool {
+		return in_array( $product_id, $this->resolver->product_ids_for_content( $content_id ), true );
 	}
 
 	/**
