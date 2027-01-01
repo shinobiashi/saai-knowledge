@@ -215,15 +215,23 @@ class Test_Woo_Content_Editor extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The configuration the panel script is given, decoded.
-	 *
-	 * @return array<string, mixed>
+	 * The inline script printed before the panel script.
 	 */
-	private function script_config(): array {
+	private function inline_script(): string {
 		$this->set_edit_screen( 'saai_faq' );
 		$this->editor->enqueue_panel_script();
 
-		$inline = implode( "\n", array_filter( (array) wp_scripts()->get_data( Content_Editor::HANDLE, 'before' ) ) );
+		return implode( "\n", array_filter( (array) wp_scripts()->get_data( Content_Editor::HANDLE, 'before' ) ) );
+	}
+
+	/**
+	 * The configuration the panel script is given, decoded.
+	 *
+	 * @param string|null $inline Inline script, when the test has it already.
+	 * @return array<string, mixed>
+	 */
+	private function script_config( ?string $inline = null ): array {
+		$inline = $inline ?? $this->inline_script();
 
 		$this->assertSame( 1, preg_match( '/^window\.saaiKnowledgeWooLinkedProducts = (.+);$/', $inline, $matches ), $inline );
 
@@ -291,5 +299,25 @@ class Test_Woo_Content_Editor extends WP_UnitTestCase {
 		foreach ( $labels as $status => $label ) {
 			$this->assertSame( get_post_status_object( $status )->label, $label );
 		}
+	}
+
+	/**
+	 * A translated label can't open a tag inside the script element: after
+	 * `<!--<script>` its closing tag would no longer close it.
+	 */
+	public function test_status_labels_cannot_break_out_of_the_script_element() {
+		$status   = get_post_status_object( 'draft' );
+		$original = $status->label;
+
+		$status->label = '<!--<script>';
+
+		try {
+			$inline = $this->inline_script();
+		} finally {
+			$status->label = $original;
+		}
+
+		$this->assertStringNotContainsString( '<', $inline );
+		$this->assertSame( '<!--<script>', $this->script_config( $inline )['statusLabels']['draft'] );
 	}
 }
