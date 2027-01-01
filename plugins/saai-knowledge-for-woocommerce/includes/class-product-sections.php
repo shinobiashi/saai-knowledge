@@ -251,7 +251,7 @@ final class Product_Sections {
 	 * definition from executing a nested block or shortcode (another product
 	 * list, say) inside a product page. What remains can still contain
 	 * square brackets (a manual excerpt, or `[[x]]`, which strip_shortcodes()
-	 * unescapes to `[x]`), so the blocks print it through Blocks::text().
+	 * unescapes to `[x]`), so the blocks print it through Blocks::plain_text().
 	 * A saai_glossary_excerpt callback can change or empty it, as it can the
 	 * tooltip's.
 	 *

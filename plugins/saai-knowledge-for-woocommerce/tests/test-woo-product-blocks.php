@@ -546,6 +546,30 @@ class Test_Woo_Product_Blocks extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A character reference written out in a definition is shown as written,
+	 * in post content too. A title arrives with its `&` already a reference,
+	 * and that one isn't escaped again.
+	 */
+	public function test_character_references_written_in_a_definition_are_shown_as_written() {
+		$product = $this->create_product();
+		$page    = self::factory()->post->create( array( 'post_type' => 'page' ) );
+
+		$this->link(
+			$this->create_content( 'saai_glossary', 'Body & soul', array( 'post_content' => '<!-- wp:paragraph --><p>Write &amp;lt; for [&lt;], it\'s "safe".</p><!-- /wp:paragraph -->' ) ),
+			$product
+		);
+		$this->link( $this->create_content( 'saai_glossary', 'Excerpt', array( 'post_excerpt' => 'Write &amp;amp; for &amp;.' ) ), $product );
+
+		$this->go_to( get_permalink( $page ) );
+
+		$html = apply_filters( 'the_content', $this->block_markup( 'product-glossary', array( 'productId' => $product ) ) );
+
+		$this->assertStringContainsString( '>Body &amp; soul</a>', $html );
+		$this->assertStringContainsString( 'Write &amp;lt; for &#91;&lt;&#93;, it&#039;s &quot;safe&quot;.</dd>', $html );
+		$this->assertStringContainsString( 'Write &amp;amp; for &amp;.</dd>', $html );
+	}
+
+	/**
 	 * The shortcodes are registered under their documented tags.
 	 */
 	public function test_shortcodes_are_registered() {
