@@ -12,8 +12,10 @@ const {
  * one. An Editor is the case that matters: the panel reads core's
  * /wp/v2/product and /wp/v2/product_cat, which answer the `edit` context
  * core-data asks for by default with 403 to anyone without product
- * capabilities — and an Editor has none. The administrator run guards the
- * behavior that already worked.
+ * capabilities — and an Editor has none. The same goes for the status the panel
+ * needs to name a linked draft: core refuses the whole request to an Editor, so
+ * an Editor sees the published names and a placeholder for the draft, and the
+ * administrator sees every name.
  */
 test.describe( 'Linked Products panel', () => {
 	/** @type {Object} */
@@ -22,7 +24,7 @@ test.describe( 'Linked Products panel', () => {
 	test.beforeAll( async ( { requestUtils } ) => {
 		const unique = Math.random().toString( 36 ).slice( 2, 8 );
 
-		const product = ( name ) =>
+		const product = ( name, status = 'publish' ) =>
 			requestUtils.rest( {
 				method: 'POST',
 				path: '/wc/v3/products',
@@ -30,7 +32,7 @@ test.describe( 'Linked Products panel', () => {
 					name: `${ name } ${ unique }`,
 					type: 'simple',
 					regular_price: '10',
-					status: 'publish',
+					status,
 				},
 			} );
 		const category = ( name ) =>
@@ -42,6 +44,7 @@ test.describe( 'Linked Products panel', () => {
 
 		fixtures = {
 			linkedProduct: await product( 'E2E Panel Linked Product' ),
+			draftProduct: await product( 'E2E Panel Draft Product', 'draft' ),
 			addedProduct: await product( 'E2E Panel Added Product' ),
 			linkedCategory: await category( 'E2E Panel Linked Category' ),
 			addedCategory: await category( 'E2E Panel Added Category' ),
@@ -55,6 +58,7 @@ test.describe( 'Linked Products panel', () => {
 
 		for ( const product of [
 			fixtures.linkedProduct,
+			fixtures.draftProduct,
 			fixtures.addedProduct,
 		] ) {
 			if ( product ) {
@@ -103,7 +107,7 @@ test.describe( 'Linked Products panel', () => {
 					roles: [ role ],
 				} );
 
-				// Already linked to one product and one category, so the names
+				// Already linked to two products and one category, so the names
 				// the panel shows for them come from its own lookup of the
 				// stored IDs, not from a search it just ran.
 				faq = await requestUtils.rest( {
@@ -115,7 +119,10 @@ test.describe( 'Linked Products panel', () => {
 						content:
 							'<!-- wp:paragraph --><p>Answer for the panel E2E.</p><!-- /wp:paragraph -->',
 						meta: {
-							saai_linked_products: [ fixtures.linkedProduct.id ],
+							saai_linked_products: [
+								fixtures.linkedProduct.id,
+								fixtures.draftProduct.id,
+							],
 							saai_linked_product_cats: [
 								fixtures.linkedCategory.id,
 							],
@@ -172,6 +179,26 @@ test.describe( 'Linked Products panel', () => {
 				}
 
 				const panel = page.locator( '.saai-woo-linked' );
+				const placeholders = panel
+					.getByRole( 'listitem' )
+					.filter( { hasText: 'Cannot be shown' } );
+				const draft = panel
+					.getByRole( 'listitem' )
+					.filter( { hasText: fixtures.draftProduct.name } );
+				const expectDraftAsTheRoleSeesIt = async () => {
+					if ( 'editor' === role ) {
+						await expect( placeholders ).toHaveCount( 1 );
+						await expect( placeholders ).toContainText(
+							`#${ fixtures.draftProduct.id }`
+						);
+						await expect( draft ).toHaveCount( 0 );
+					} else {
+						await expect(
+							draft.getByText( 'Draft', { exact: true } )
+						).toBeVisible();
+						await expect( placeholders ).toHaveCount( 0 );
+					}
+				};
 
 				// The stored links resolve to their names.
 				await expect(
@@ -184,9 +211,7 @@ test.describe( 'Linked Products panel', () => {
 						exact: true,
 					} )
 				).toBeVisible();
-				await expect(
-					panel.getByText( 'Cannot be shown', { exact: false } )
-				).toHaveCount( 0 );
+				await expectDraftAsTheRoleSeesIt();
 
 				// Search and link a product, then a category.
 				const productSearch = panel.getByRole( 'combobox', {
@@ -224,9 +249,7 @@ test.describe( 'Linked Products panel', () => {
 					} )
 				).toBeVisible();
 
-				await expect(
-					panel.getByText( 'Cannot be shown', { exact: false } )
-				).toHaveCount( 0 );
+				await expectDraftAsTheRoleSeesIt();
 
 				// Saved through the editor store rather than the Save button,
 				// whose label depends on the post status and UI language.
@@ -243,6 +266,7 @@ test.describe( 'Linked Products panel', () => {
 				} );
 				expect( stored.meta.saai_linked_products ).toEqual( [
 					fixtures.linkedProduct.id,
+					fixtures.draftProduct.id,
 					fixtures.addedProduct.id,
 				] );
 				expect( stored.meta.saai_linked_product_cats ).toEqual( [

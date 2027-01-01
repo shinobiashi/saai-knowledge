@@ -315,6 +315,32 @@ class Test_Woo_Links_Controller extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A link that couldn't be saved is an error, not the 200 of one that was
+	 * already there.
+	 */
+	public function test_post_reports_a_link_that_could_not_be_saved() {
+		$this->login_as_admin();
+
+		$product = $this->create_product();
+		$faq     = self::factory()->post->create( array( 'post_type' => 'saai_faq' ) );
+
+		$request = new WP_REST_Request( 'POST', $this->base_path( $product ) );
+		$request->set_body_params( array( 'content_id' => $faq ) );
+
+		add_filter( 'add_post_metadata', '__return_false' );
+
+		try {
+			$response = $this->server->dispatch( $request );
+		} finally {
+			remove_filter( 'add_post_metadata', '__return_false' );
+		}
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'saai_woo_link_not_saved', $response->as_error()->get_error_code() );
+		$this->assertSame( array(), get_post_meta( $faq, Post_Meta::LINKED_PRODUCTS, false ) );
+	}
+
+	/**
 	 * A post type that can't carry the meta is rejected as a bad request.
 	 */
 	public function test_post_rejects_an_unsupported_content_type() {
@@ -439,6 +465,32 @@ class Test_Woo_Links_Controller extends WP_UnitTestCase {
 		$this->assertSame( array( $faq ), wp_list_pluck( $data['inherited'], 'id' ) );
 		$this->assertSame( array(), get_post_meta( $faq, Post_Meta::LINKED_PRODUCTS, false ) );
 		$this->assertSame( array( (string) $category ), get_post_meta( $faq, Post_Meta::LINKED_PRODUCT_CATS, false ) );
+	}
+
+	/**
+	 * A link that couldn't be removed is an error; one that isn't there is not.
+	 */
+	public function test_delete_reports_a_link_that_could_not_be_removed() {
+		$this->login_as_admin();
+
+		$product = $this->create_product();
+		$faq     = self::factory()->post->create( array( 'post_type' => 'saai_faq' ) );
+		$path    = $this->base_path( $product ) . '/' . $faq;
+
+		$this->assertSame( 200, $this->server->dispatch( new WP_REST_Request( 'DELETE', $path ) )->get_status() );
+
+		add_post_meta( $faq, Post_Meta::LINKED_PRODUCTS, $product );
+		add_filter( 'delete_post_metadata', '__return_false' );
+
+		try {
+			$response = $this->server->dispatch( new WP_REST_Request( 'DELETE', $path ) );
+		} finally {
+			remove_filter( 'delete_post_metadata', '__return_false' );
+		}
+
+		$this->assertSame( 500, $response->get_status() );
+		$this->assertSame( 'saai_woo_link_not_removed', $response->as_error()->get_error_code() );
+		$this->assertSame( array( (string) $product ), get_post_meta( $faq, Post_Meta::LINKED_PRODUCTS, false ) );
 	}
 
 	/**

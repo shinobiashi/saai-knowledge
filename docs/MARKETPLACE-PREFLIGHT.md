@@ -87,6 +87,15 @@ E2E の 14 件は、`product-blocks` 5 件・`product-page-block-theme` 4 件・
 
 - checkout の 302 は、空のカートをカートへ戻す WooCommerce の通常の動作
 
+### その後の変更で流し直したもの（2027-01-01、Issue #152）
+
+上の結果は、#152（下書き商品の名前、保存失敗の応答、定義のエスケープ、文言と日本語訳）を入れる前の ZIP のもの。版数は 1.0.0 のまま中身が変わったので、`65b8dac` から組んだ ZIP で次を流し直した。
+
+- **`bin/verify-woo-zip.sh`**: OK（version 1.0.0、WooCommerce 11.2 to 11.4）
+- **Plugin Check**（全カテゴリー + `--include-experimental`）: エラー 0。警告は `load_plugin_textdomain()` の 1 件だけ
+- **PHPCompatibility**（testVersion 8.2-）: PHP 24 ファイルで、エラー・警告とも 0
+- **`bin/qit-matrix.sh`**: 流し直していない。申請の直前に流す（「申請時（#24）に確認すること」）。E2E の件数は 14 のまま
+
 ## 既知の許容事項
 
 - **Plugin Check の `load_plugin_textdomain()` 警告**（`PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound`）

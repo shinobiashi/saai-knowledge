@@ -49,7 +49,7 @@ final class Settings {
 	public const FAQ_TAB = 'wc_product_faq_tab';
 
 	/**
-	 * Field: list the linked KB articles below the product summary.
+	 * Field: list the linked KB articles below the product tabs.
 	 *
 	 * @var string
 	 */
@@ -169,7 +169,7 @@ final class Settings {
 				'id'             => self::KB_LINKS,
 				'type'           => 'checkbox',
 				'label'          => __( 'Related documentation', 'saai-knowledge-for-woocommerce' ),
-				'checkbox_label' => __( 'List the knowledge base articles linked to the product below its summary.', 'saai-knowledge-for-woocommerce' ),
+				'checkbox_label' => __( 'List the knowledge base articles linked to the product, below the product tabs.', 'saai-knowledge-for-woocommerce' ),
 				'default'        => self::DEFAULTS[ self::KB_LINKS ],
 			),
 			array(

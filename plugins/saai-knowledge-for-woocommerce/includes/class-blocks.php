@@ -96,11 +96,40 @@ final class Blocks {
 	 * be executed inside the list. Character references keep the text
 	 * exactly as written while giving the shortcode parser nothing to match.
 	 *
-	 * @param string $text Unescaped text.
+	 * Character references already in the text are kept as they are, which
+	 * suits a title: get_the_title() returns it with them. Text that has been
+	 * decoded goes through plain_text().
+	 *
+	 * @param string $text Unescaped text, character references allowed.
 	 * @return string
 	 */
 	public static function text( string $text ): string {
-		return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), esc_html( $text ) );
+		return self::escape_brackets( esc_html( $text ) );
+	}
+
+	/**
+	 * Escapes plain text for a product block's HTML, square brackets included.
+	 *
+	 * For text whose character references have been decoded (a glossary
+	 * definition). One that is left was written out by the author as an
+	 * example, say `&lt;`. esc_html() would keep it as a reference, and the
+	 * browser would show `<`.
+	 *
+	 * @param string $text Unescaped plain text.
+	 * @return string
+	 */
+	public static function plain_text( string $text ): string {
+		return self::escape_brackets( htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) );
+	}
+
+	/**
+	 * Turns square brackets into character references: see text().
+	 *
+	 * @param string $html Escaped HTML.
+	 * @return string
+	 */
+	private static function escape_brackets( string $html ): string {
+		return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $html );
 	}
 
 	/**
