@@ -6,7 +6,7 @@
 - タスク: Issue #152（有料版 1.0.0 の申請前）。下書き商品の名前、保存失敗の応答、定義のエスケープ、関連ドキュメントの位置の説明、日本語訳
 - 開始: 2027-01-01
 - PR: 未作成
-- 現在のステップ: 3（review-loop）
+- 現在のステップ: 4（push と PR 作成）
 - Copilot: 依頼 0 回
 - Codex: 依頼 0 回
 
@@ -17,7 +17,7 @@
 
 ## 測った結果（測ったコミット: `65b8dac`）
 
-- 品質チェック: PHPCS・PHPStan・`lint:js`・`lint:css` は指摘なし、PHPUnit 893 件、E2E 33 件（うち有料版 14 件）
+- 品質チェック: PHPCS・PHPStan・`lint:js`・`lint:css` は指摘なし、PHPUnit 893 件（R1 の修正後は 894 件）、E2E 33 件（うち有料版 14 件）
 - 対策を 1 つずつ外すと、対応するテストが落ちる: PHP 10 件（PHPUnit）、JS 3 件（`linked-products-panel.spec.js`）
 - 変更前後の比較（`wp-visual-diff`、main と比較。Twenty Twenty-Five と Storefront、1280px と 390px）
   - 商品ページ: 4 通りとも差なし
@@ -36,3 +36,4 @@
 | 2027-01-01 09:01 | 2 | 実 HTTP で確認（cae3830、tests サイト）: `status=any` で、管理者と Shop manager には公開・下書き・非公開の商品名が返る。Editor には 400 |
 | 2027-01-01 09:14 | 2 | 実装コミット 4 件（dd3586d・dfd55e1・897c85c・65b8dac）。品質チェック green、見た目と配布 ZIP を確認 |
 | 2027-01-01 09:29 | 3 | R1: Medium 1 件と Low 2 件を修正、Low 1 件を backlog へ。PHPUnit 894 件・E2E 33 件（dfae796） |
+| 2027-01-01 09:31 | 3 | R2: APPROVE（R1 の指摘はすべて解消、新規なし） |
